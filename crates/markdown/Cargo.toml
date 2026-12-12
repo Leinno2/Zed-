@@ -30,13 +30,22 @@ log.workspace = true
 markup5ever_rcdom.workspace = true
 mermaid_render.workspace = true
 pulldown-cmark.workspace = true
+ratex-font.workspace = true
+ratex-katex-fonts.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+ratex-types.workspace = true
 settings.workspace = true
 smallvec.workspace = true
 stacksafe.workspace = true
 sum_tree.workspace = true
 theme.workspace = true
 theme_settings.workspace = true
+ttf-parser.workspace = true
 ui.workspace = true
+unicode-linebreak.workspace = true
+usvg.workspace = true
 util.workspace = true
 
 [dev-dependencies]

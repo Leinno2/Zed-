@@ -6,6 +6,8 @@ mod keymap_file;
 mod settings_file;
 mod settings_store;
 mod vscode_import;
+#[cfg(target_os = "windows")]
+pub mod zed_import;
 
 pub use settings_macros::RegisterSetting;
 

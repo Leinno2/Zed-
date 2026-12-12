@@ -395,6 +395,7 @@ impl MarkdownPreviewView {
                     None,
                     MarkdownOptions {
                         parse_html: true,
+                        render_math: true,
                         render_mermaid_diagrams: true,
                         parse_heading_slugs: true,
                         render_metadata_blocks: true,
@@ -558,6 +559,9 @@ impl MarkdownPreviewView {
         }
 
         let had_active_editor = self.active_editor.is_some();
+        if had_active_editor {
+            self.markdown.read(cx).reset_math_scroll();
+        }
         let subscription = cx.subscribe_in(
             &editor,
             window,
@@ -2363,6 +2367,40 @@ mod tests {
     };
 
     use super::{MarkdownPreviewView, open_preview_url, reset_persisted_font_size};
+
+    #[gpui::test]
+    async fn math_preview_tracks_editor_repair_and_undo(cx: &mut TestAppContext) {
+        let broken = r"$$\frac{1}{2\tag{1}$$";
+        let corrected = r"$$\frac{1}{2}\tag{1}$$";
+        let (workspace, editor) = open_markdown_file(cx, "equations.md", broken).await;
+        let preview = open_preview_for_active_editor(cx, &workspace);
+        let cx = &mut VisualTestContext::from_window(workspace.into(), cx);
+        let check = |source: &str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.executor().advance_clock(super::REPARSE_DEBOUNCE);
+            cx.run_until_parked();
+            preview.read_with(cx, |preview, cx| {
+                let markdown = preview.markdown.read(cx);
+                assert!(markdown.options().render_math);
+                assert_eq!(markdown.source().as_ref(), source);
+                assert!(!markdown.has_pending_render());
+            });
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(cx.debug_bounds("math-source-0").is_some(), source == broken);
+                assert_eq!(cx.debug_bounds("math-tag-0").is_some(), source == corrected);
+            }
+        };
+        check(broken, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.set_text(corrected, window, cx)
+        });
+        check(corrected, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.undo(&Default::default(), window, cx)
+        });
+        check(broken, cx);
+    }
 
     #[gpui::test]
     async fn preview_tab_tooltip_matches_source_file_path(cx: &mut TestAppContext) {

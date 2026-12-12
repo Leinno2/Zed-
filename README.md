@@ -1,4 +1,9 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
 # Zed
+
+**[Zed Math · Windows x64](./ZED_MATH.md)** — 本 fork 内置 Markdown 数学公式预览，可与正式版 Zed 并存。下方为原项目说明。
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
 [![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)

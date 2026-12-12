@@ -100,7 +100,6 @@ fn build_application() -> Application {
 }
 
 fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
-    let message = "Zed failed to launch";
     let error_details = errors
         .into_iter()
         .flat_map(|(kind, paths)| {
@@ -126,6 +125,15 @@ fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
         })
         .collect::<Vec<_>>().join("\n\n");
 
+    launch_error(error_details);
+}
+
+fn launch_error(error_details: String) {
+    let message = if cfg!(target_os = "windows") {
+        "Zed Math failed to launch"
+    } else {
+        "Zed failed to launch"
+    };
     eprintln!("{message}: {error_details}");
     build_application()
         .with_quit_mode(QuitMode::Explicit)
@@ -271,8 +279,31 @@ fn main() {
         return;
     }
 
+    #[cfg(target_os = "windows")]
+    let _installer_mutex = match zed::windows_only_instance::installer_mutex() {
+        Ok(handle) => handle,
+        Err(error) => {
+            launch_error(format!("Cannot signal that the editor is running. {error}"));
+            process::exit(1);
+        }
+    };
+
     let restart_arguments = if let Some(directory) = args.user_data_dir.as_deref() {
+        #[cfg(not(target_os = "windows"))]
         let directory = paths::set_custom_data_dir(directory);
+        #[cfg(target_os = "windows")]
+        let directory = match paths::try_set_custom_data_dir(directory) {
+            Ok(directory) => directory,
+            Err(error) => {
+                let message = format!("Invalid --user-data-dir {directory:?}. {error}");
+                if args.foreground {
+                    eprintln!("{message}");
+                } else {
+                    launch_error(message);
+                }
+                process::exit(1);
+            }
+        };
         vec![
             std::ffi::OsString::from("--user-data-dir"),
             directory.as_os_str().to_owned(),
@@ -365,7 +396,8 @@ fn main() {
     let (open_listener, mut open_rx) = OpenListener::new();
 
     let failed_single_instance_check = if *zed_env_vars::ZED_STATELESS
-        || *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev
+        || (!cfg!(target_os = "windows")
+            && *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev)
     {
         false
     } else {
@@ -2158,7 +2190,7 @@ struct Args {
     /// This overrides the default platform-specific data directory location.
     /// On macOS, the default is `~/Library/Application Support/Zed`.
     /// On Linux/FreeBSD, the default is `$XDG_DATA_HOME/zed`.
-    /// On Windows, the default is `%LOCALAPPDATA%\Zed`.
+    /// On Windows, the default is `%LOCALAPPDATA%\Zed Math`.
     #[arg(long, value_name = "DIR", verbatim_doc_comment)]
     user_data_dir: Option<String>,
 

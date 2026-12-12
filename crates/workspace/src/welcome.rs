@@ -248,6 +248,15 @@ pub struct WelcomePage {
 }
 
 impl WelcomePage {
+    pub fn greeting(returning: bool) -> String {
+        let greeting = if returning {
+            "Welcome back to"
+        } else {
+            "Welcome to"
+        };
+        format!("{greeting} {}", release_channel::PRODUCT_NAME)
+    }
+
     pub fn new(
         workspace: WeakEntity<Workspace>,
         fallback_to_recent_projects: bool,
@@ -450,11 +459,7 @@ impl Render for WelcomePage {
                 .into_any_element()
         };
 
-        let welcome_label = if self.fallback_to_recent_projects {
-            "Welcome back to Zed"
-        } else {
-            "Welcome to Zed"
-        };
+        let welcome_label = Self::greeting(self.fallback_to_recent_projects);
 
         h_flex()
             .key_context("Welcome")

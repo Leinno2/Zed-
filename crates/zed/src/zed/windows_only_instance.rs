@@ -1,4 +1,8 @@
-use std::{sync::Arc, thread::JoinHandle};
+use std::{
+    os::windows::io::{FromRawHandle, OwnedHandle},
+    sync::Arc,
+    thread::JoinHandle,
+};
 
 use anyhow::Context;
 use cli::{
@@ -6,7 +10,7 @@ use cli::{
     ipc::{IpcOneShotServer, IpcReceiver, IpcSender},
 };
 use parking_lot::Mutex;
-use release_channel::app_identifier;
+use paths::app_identifier;
 use util::{ResultExt, paths::parse_path_with_position};
 use windows::{
     Win32::{
@@ -27,6 +31,19 @@ use windows::{
 };
 
 use crate::{Args, OpenListener, RawOpenRequest};
+
+pub fn installer_mutex() -> windows::core::Result<OwnedHandle> {
+    // AppMutex in Inno Setup must see every profile, including stateless
+    // sessions. This handle is never used to decide where files are opened.
+    let handle = unsafe {
+        CreateMutexW(
+            None,
+            false,
+            windows::core::w!("Local\\ZedMathInstallerRunning"),
+        )?
+    };
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
+}
 
 #[inline]
 fn is_first_instance() -> bool {

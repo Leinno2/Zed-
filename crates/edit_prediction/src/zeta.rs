@@ -659,7 +659,15 @@ fn handle_api_response<T>(
                     })
                     .ok();
 
-                    let message: SharedString = err.to_string().into();
+                    let message: SharedString = if cfg!(target_os = "windows") {
+                        format!(
+                            "Edit predictions require a newer version. {}",
+                            release_channel::WINDOWS_UPDATE_MESSAGE
+                        )
+                        .into()
+                    } else {
+                        err.to_string().into()
+                    };
 
                     struct UpdateRequiredError {
                         message: SharedString,
@@ -672,7 +680,11 @@ fn handle_api_response<T>(
                             ErrorSeverity::Critical
                         }
                         fn primary_action(&self) -> ErrorAction {
-                            ErrorAction::link("Update Zed", "https://zed.dev/releases")
+                            if cfg!(target_os = "windows") {
+                                ErrorAction::dismiss()
+                            } else {
+                                ErrorAction::link("Update Zed", "https://zed.dev/releases")
+                            }
                         }
                     }
 

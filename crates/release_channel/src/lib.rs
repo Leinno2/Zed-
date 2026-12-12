@@ -9,6 +9,17 @@ use semver::Version;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
 
+/// The product name without a release channel suffix.
+pub const PRODUCT_NAME: &str = if cfg!(target_os = "windows") {
+    "Zed Math"
+} else {
+    "Zed"
+};
+
+/// Instructions for Windows builds distributed outside the upstream updater.
+pub const WINDOWS_UPDATE_MESSAGE: &str =
+    "Run a newer Zed Math installer to update this copy. Your settings will be preserved.";
+
 /// stable | dev | nightly | preview
 pub static RELEASE_CHANNEL_NAME: LazyLock<String> = LazyLock::new(|| {
     if cfg!(debug_assertions) {
@@ -39,17 +50,6 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
         Ok(channel) => channel,
         _ => panic!("invalid release channel {}", *RELEASE_CHANNEL_NAME),
     });
-
-/// The app identifier for the current release channel, Windows only.
-#[cfg(target_os = "windows")]
-pub fn app_identifier() -> &'static str {
-    match *RELEASE_CHANNEL {
-        ReleaseChannel::Dev => "Zed-Editor-Dev",
-        ReleaseChannel::Nightly => "Zed-Editor-Nightly",
-        ReleaseChannel::Preview => "Zed-Editor-Preview",
-        ReleaseChannel::Stable => "Zed-Editor-Stable",
-    }
-}
 
 /// The Git commit SHA that Zed was built at.
 #[derive(Clone, Eq, Debug, PartialEq)]
@@ -204,6 +204,9 @@ impl ReleaseChannel {
 
     /// Returns the display name for this [`ReleaseChannel`].
     pub fn display_name(&self) -> &'static str {
+        if cfg!(target_os = "windows") {
+            return PRODUCT_NAME;
+        }
         match self {
             ReleaseChannel::Dev => "Zed Dev",
             ReleaseChannel::Nightly => "Zed Nightly",
@@ -226,12 +229,7 @@ impl ReleaseChannel {
     pub fn app_id(&self) -> &'static str {
         if cfg!(target_os = "windows") {
             // Must match the AppUserModelID on the Windows installer's shortcuts.
-            match self {
-                ReleaseChannel::Dev => "ZedIndustries.Zed.Dev",
-                ReleaseChannel::Nightly => "ZedIndustries.Zed.Nightly",
-                ReleaseChannel::Preview => "ZedIndustries.Zed.Preview",
-                ReleaseChannel::Stable => "ZedIndustries.Zed",
-            }
+            "Leinno2.ZedMath"
         } else {
             // Used as the Wayland application ID and X11 WM_CLASS.
             // Must also match the macOS bundle identifier.
@@ -293,6 +291,14 @@ impl FromStr for ReleaseChannel {
 #[cfg(test)]
 mod tests {
     use super::ReleaseChannel;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_fork_identity() {
+        assert_eq!(ReleaseChannel::Dev.app_id(), "Leinno2.ZedMath");
+        assert_eq!(ReleaseChannel::Dev.display_name(), "Zed Math");
+        assert!(!ReleaseChannel::Dev.poll_for_updates());
+    }
 
     #[test]
     fn test_docs_url_for_release_channel() {

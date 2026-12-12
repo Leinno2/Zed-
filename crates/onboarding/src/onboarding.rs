@@ -34,6 +34,8 @@ mod base_keymap_picker;
 mod basics_page;
 pub mod multibuffer_hint;
 mod theme_preview;
+#[cfg(target_os = "windows")]
+mod zed_import;
 
 /// Imports settings from Visual Studio Code.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Deserialize, JsonSchema, Action)]
@@ -70,6 +72,9 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    #[cfg(target_os = "windows")]
+    zed_import::init(cx);
+
     cx.observe_new(|workspace: &mut Workspace, _, _cx| {
         workspace
             .register_action(|_workspace, _: &ResetHints, _, cx| MultibufferHint::set_count(0, cx));
@@ -352,7 +357,7 @@ impl Render for Onboarding {
                                     .child(
                                         v_flex()
                                             .child(
-                                                Headline::new("Welcome to Zed")
+                                                Headline::new(WelcomePage::greeting(false))
                                                     .size(HeadlineSize::Small),
                                             )
                                             .child(

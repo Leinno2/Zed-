@@ -497,6 +497,12 @@ fn general_page(cx: &App) -> SettingsPage {
         ]
     }
 
+    #[cfg(target_os = "windows")]
+    fn auto_update_section() -> [SettingsPageItem; 0] {
+        []
+    }
+
+    #[cfg(not(target_os = "windows"))]
     fn auto_update_section() -> [SettingsPageItem; 2] {
         [
             SettingsPageItem::SectionHeader("Auto Update"),

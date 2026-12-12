@@ -8,14 +8,16 @@ use util::paths::SanitizedPath;
 pub use util::paths::home_dir;
 use util::rel_path::RelPath;
 
+#[cfg(target_os = "windows")]
+mod windows_profile;
+
 /// A default editorconfig file name to use when resolving project settings.
 pub const EDITORCONFIG_NAME: &str = ".editorconfig";
 
-/// The application name, used to derive platform-specific data, config, cache,
-/// and state directory paths.
-///
-/// Forks should change this to avoid colliding with Zed's user data.
+/// The binary name. Windows keeps the bundled CLI's relative path to Zed.exe.
 pub const APP_NAME: &str = "Zed";
+
+const WINDOWS_PROFILE: &str = "Zed Math";
 
 /// Lowercased form of [`APP_NAME`], for use in XDG-style paths on
 /// Linux/FreeBSD and the macOS `~/.config` fallback.
@@ -51,18 +53,41 @@ pub const APP_NAME_LOWERCASE: &str = {
 /// The directory will be created if it doesn't exist when set.
 static CUSTOM_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+#[cfg(target_os = "windows")]
+pub fn app_identifier() -> &'static str {
+    static IDENTIFIER: LazyLock<String> =
+        LazyLock::new(|| instance_name(CUSTOM_DATA_DIR.get().map(PathBuf::as_path)));
+    &IDENTIFIER
+}
+
+#[cfg(target_os = "windows")]
+fn instance_name(custom_directory: Option<&Path>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    // A portable profile must never forward requests to a running window
+    // that uses a different database.
+    let name = "Zed-Math-Editor";
+    if let Some(directory) = custom_directory {
+        let mut hasher = DefaultHasher::new();
+        directory.hash(&mut hasher);
+        format!("{name}-{:016x}", hasher.finish())
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The resolved data directory, combining custom override or platform defaults.
 /// This is set once and cached for subsequent calls.
 /// On macOS, this is `~/Library/Application Support/Zed`.
 /// On Linux/FreeBSD, this is `$XDG_DATA_HOME/zed`.
-/// On Windows, this is `%LOCALAPPDATA%\Zed`.
+/// On Windows, this is `%LOCALAPPDATA%\Zed Math`.
 static CURRENT_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The resolved config directory, combining custom override or platform defaults.
 /// This is set once and cached for subsequent calls.
 /// On macOS, this is `~/.config/zed`.
 /// On Linux/FreeBSD, this is `$XDG_CONFIG_HOME/zed`.
-/// On Windows, this is `%APPDATA%\Zed`.
+/// On Windows, this is `%APPDATA%\Zed Math`.
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Returns the relative path to the zed_server directory on the ssh host.
@@ -101,21 +126,25 @@ pub fn remote_wsl_server_dir_relative() -> &'static RelPath {
 /// * The directory's path cannot be canonicalized to an absolute path
 /// * The directory cannot be created
 pub fn set_custom_data_dir(dir: &str) -> &'static PathBuf {
+    try_set_custom_data_dir(dir).expect("failed to initialize custom data directory")
+}
+
+pub fn try_set_custom_data_dir(dir: &str) -> std::io::Result<&'static PathBuf> {
     if CURRENT_DATA_DIR.get().is_some() || CONFIG_DIR.get().is_some() {
-        panic!("set_custom_data_dir called after data_dir or config_dir was initialized");
+        return Err(std::io::Error::other(
+            "The data directory is already initialized.",
+        ));
     }
-    CUSTOM_DATA_DIR.get_or_init(|| {
-        let path = PathBuf::from(dir);
-        std::fs::create_dir_all(&path).expect("failed to create custom data directory");
-        let canonicalized = path
-            .canonicalize()
-            .expect("failed to canonicalize custom data directory's path to an absolute path");
-        // On Windows, `canonicalize` produces extended-length paths prefixed
-        // with `\\?\`. Strip that prefix so downstream consumers (e.g.
-        // Node.js language servers) that receive derived paths as arguments
-        // don't choke on the verbatim syntax.
-        SanitizedPath::new(&canonicalized).as_path().to_path_buf()
-    })
+    if let Some(directory) = CUSTOM_DATA_DIR.get() {
+        return Ok(directory);
+    }
+    let path = PathBuf::from(dir);
+    #[cfg(target_os = "windows")]
+    let path = windows_profile::validate(&path)?;
+    std::fs::create_dir_all(&path)?;
+    let canonicalized = path.canonicalize()?;
+    // Node.js language servers can reject paths with a Windows verbatim prefix.
+    Ok(CUSTOM_DATA_DIR.get_or_init(|| SanitizedPath::new(&canonicalized).to_path_buf()))
 }
 
 /// Returns the path to the configuration directory used by Zed.
@@ -126,7 +155,7 @@ pub fn config_dir() -> &'static PathBuf {
         } else if cfg!(target_os = "windows") {
             dirs::config_dir()
                 .expect("failed to determine RoamingAppData directory")
-                .join(APP_NAME)
+                .join(WINDOWS_PROFILE)
         } else if cfg!(any(target_os = "linux", target_os = "freebsd")) {
             if let Ok(flatpak_xdg_config) = std::env::var("FLATPAK_XDG_CONFIG_HOME") {
                 flatpak_xdg_config.into()
@@ -159,7 +188,7 @@ pub fn data_dir() -> &'static PathBuf {
         } else if cfg!(target_os = "windows") {
             dirs::data_local_dir()
                 .expect("failed to determine LocalAppData directory")
-                .join(APP_NAME)
+                .join(WINDOWS_PROFILE)
         } else {
             config_dir().clone() // Fallback
         }
@@ -169,6 +198,10 @@ pub fn data_dir() -> &'static PathBuf {
 pub fn state_dir() -> &'static PathBuf {
     static STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
     STATE_DIR.get_or_init(|| {
+        if cfg!(target_os = "windows") {
+            return data_dir().clone();
+        }
+
         if cfg!(target_os = "macos") {
             return home_dir().join(".local").join("state").join(APP_NAME);
         }
@@ -181,7 +214,6 @@ pub fn state_dir() -> &'static PathBuf {
             }
             .join(APP_NAME_LOWERCASE);
         } else {
-            // Windows
             return dirs::data_local_dir()
                 .expect("failed to determine LocalAppData directory")
                 .join(APP_NAME);
@@ -200,9 +232,7 @@ pub fn temp_dir() -> &'static PathBuf {
         }
 
         if cfg!(target_os = "windows") {
-            return dirs::cache_dir()
-                .expect("failed to determine LocalAppData directory")
-                .join(APP_NAME);
+            return data_dir().clone();
         }
 
         if cfg!(any(target_os = "linux", target_os = "freebsd")) {
@@ -556,4 +586,18 @@ pub fn global_gitignore_path() -> Option<PathBuf> {
     GLOBAL_GITIGNORE_PATH
         .get_or_init(::ignore::gitignore::gitconfig_excludes_path)
         .clone()
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn windows_profiles_are_isolated() {
+    assert!(config_dir().ends_with("Zed Math"));
+    assert!(data_dir().ends_with("Zed Math"));
+    assert_eq!(temp_dir(), data_dir());
+    assert_eq!(state_dir(), data_dir());
+    assert_eq!(app_identifier(), "Zed-Math-Editor");
+    let portable = instance_name(Some(Path::new("portable")));
+    assert_ne!(portable, app_identifier());
+    assert_eq!(portable, instance_name(Some(Path::new("portable"))));
+    assert_ne!(portable, instance_name(Some(Path::new("other"))));
 }

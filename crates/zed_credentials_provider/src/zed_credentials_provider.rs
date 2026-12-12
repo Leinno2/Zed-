@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -48,7 +49,9 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
             //
             // However, if the `ZED_DEVELOPMENT_USE_KEYCHAIN` environment
             // variable is set, we will use the actual keychain.
-            !*ZED_DEVELOPMENT_USE_KEYCHAIN
+            // The Windows fork ships release binaries on the Dev channel.
+            (!cfg!(target_os = "windows") || cfg!(debug_assertions))
+                && !*ZED_DEVELOPMENT_USE_KEYCHAIN
         }
         Some(ReleaseChannel::Nightly | ReleaseChannel::Preview | ReleaseChannel::Stable) | None => {
             false
@@ -65,13 +68,30 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
 /// A credentials provider that stores credentials in the system keychain.
 struct KeychainCredentialsProvider;
 
+fn keychain_target(url: &str) -> Cow<'_, str> {
+    // GPUI's Windows credential target only contains the URL, even when the
+    // app and its settings have a separate identity.
+    #[cfg(target_os = "windows")]
+    {
+        format!("{}:{url}", paths::app_identifier()).into()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        url.into()
+    }
+}
+
 impl CredentialsProvider for KeychainCredentialsProvider {
     fn read_credentials<'a>(
         &'a self,
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>> {
-        async move { cx.update(|cx| cx.read_credentials(url)).await }.boxed_local()
+        async move {
+            cx.update(|cx| cx.read_credentials(&keychain_target(url)))
+                .await
+        }
+        .boxed_local()
     }
 
     fn write_credentials<'a>(
@@ -82,7 +102,7 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
         async move {
-            cx.update(move |cx| cx.write_credentials(url, username, password))
+            cx.update(move |cx| cx.write_credentials(&keychain_target(url), username, password))
                 .await
         }
         .boxed_local()
@@ -108,7 +128,11 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
-        async move { cx.update(move |cx| cx.delete_credentials(url)).await }.boxed_local()
+        async move {
+            cx.update(move |cx| cx.delete_credentials(&keychain_target(url)))
+                .await
+        }
+        .boxed_local()
     }
 }
 

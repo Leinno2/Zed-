@@ -178,6 +178,7 @@ pub enum AutoUpdateEvent {
 }
 
 pub struct AutoUpdater {
+    app_updates: bool,
     status: AutoUpdateStatus,
     current_version: Version,
     client: Arc<Client>,
@@ -264,6 +265,12 @@ struct GlobalAutoUpdate(Option<Entity<AutoUpdater>>);
 impl Global for GlobalAutoUpdate {}
 
 pub fn init(client: Arc<Client>, cx: &mut App) {
+    // SSH and WSL need the release client even when the editor is updated
+    // exclusively by the Zed Math installer.
+    init_with_app_updates(client, !cfg!(target_os = "windows"), cx);
+}
+
+fn init_with_app_updates(client: Arc<Client>, app_updates: bool, cx: &mut App) {
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(|_, action, window, cx| check(action, window, cx));
 
@@ -275,13 +282,14 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
 
     let version = release_channel::AppVersion::global(cx);
     let auto_updater = cx.new(|cx| {
-        let updater = AutoUpdater::new(version, client, cx);
+        let updater = AutoUpdater::new(version, client, app_updates, cx);
 
         let poll_for_updates = ReleaseChannel::try_global(cx)
             .map(|channel| channel.poll_for_updates())
             .unwrap_or(false);
 
-        if option_env!("ZED_UPDATE_EXPLANATION").is_none()
+        if app_updates
+            && option_env!("ZED_UPDATE_EXPLANATION").is_none()
             && env::var("ZED_UPDATE_EXPLANATION").is_err()
             && poll_for_updates
         {
@@ -307,6 +315,17 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
 }
 
 pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
+    if cfg!(target_os = "windows") {
+        drop(window.prompt(
+            gpui::PromptLevel::Info,
+            "Zed Math uses manual updates",
+            Some(release_channel::WINDOWS_UPDATE_MESSAGE),
+            &["OK"],
+            cx,
+        ));
+        return;
+    }
+
     if let Some(message) = option_env!("ZED_UPDATE_EXPLANATION")
         .map(ToOwned::to_owned)
         .or_else(|| env::var("ZED_UPDATE_EXPLANATION").ok())
@@ -342,6 +361,9 @@ pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
 }
 
 pub fn release_notes_url(cx: &mut App) -> Option<String> {
+    if cfg!(target_os = "windows") {
+        return Some("https://github.com/Leinno2/Zed-".to_string());
+    }
     let release_channel = ReleaseChannel::try_global(cx)?;
     let url = match release_channel {
         ReleaseChannel::Stable | ReleaseChannel::Preview => {
@@ -430,7 +452,12 @@ impl AutoUpdater {
         cx.default_global::<GlobalAutoUpdate>().0.clone()
     }
 
-    fn new(current_version: Version, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        current_version: Version,
+        client: Arc<Client>,
+        app_updates: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // On windows, executable files cannot be overwritten while they are
         // running, so we must wait to overwrite the application until quitting
         // or restarting. When quitting the app, we spawn the auto update helper
@@ -439,7 +466,8 @@ impl AutoUpdater {
         // update helper instead of the app, so that it can overwrite the app
         // and then spawn the new binary.
         #[cfg(target_os = "windows")]
-        let quit_subscription = Some(cx.on_app_quit(|_, _| finalize_auto_update_on_quit()));
+        let quit_subscription =
+            app_updates.then(|| cx.on_app_quit(|_, _| finalize_auto_update_on_quit()));
         #[cfg(not(target_os = "windows"))]
         let quit_subscription = None;
 
@@ -459,6 +487,7 @@ impl AutoUpdater {
         });
 
         Self {
+            app_updates,
             status: AutoUpdateStatus::Idle,
             current_version,
             client,
@@ -487,6 +516,9 @@ impl AutoUpdater {
     }
 
     pub fn start_polling(&self, cx: &mut Context<Self>) -> Task<Result<()>> {
+        if !self.app_updates {
+            return Task::ready(Ok(()));
+        }
         let poll_interval =
             ReleaseChannel::try_global(cx).map_or(POLL_INTERVAL, |channel| match channel {
                 ReleaseChannel::Nightly => NIGHTLY_POLL_INTERVAL,
@@ -518,6 +550,9 @@ impl AutoUpdater {
     }
 
     pub fn poll(&mut self, check_type: UpdateCheckType, cx: &mut Context<Self>) {
+        if !self.app_updates {
+            return;
+        }
         if check_type.is_manual() {
             self.dismissed_status = None;
         }
@@ -1397,6 +1432,30 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn windows_installer_keeps_remote_client_without_editor_updates(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings::init(cx);
+            release_channel::init_test(Version::new(0, 100, 0), ReleaseChannel::Stable, cx);
+            let client = Client::new(
+                Arc::new(FakeSystemClock::new()),
+                FakeHttpClient::with_404_response(),
+                cx,
+            );
+            crate::init(client, cx);
+
+            let updater = AutoUpdater::get(cx).expect("remote server downloads need the client");
+            updater.update(cx, |updater, cx| {
+                assert!(updater.quit_subscription.is_none());
+                assert!(updater.pending_poll.is_none());
+                updater.poll(UpdateCheckType::Manual, cx);
+                assert!(updater.pending_poll.is_none());
+                assert_eq!(updater.status(), AutoUpdateStatus::Idle);
+            });
+        });
+    }
+
     #[gpui::test]
     async fn test_auto_update_downloads(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
@@ -1438,7 +1497,7 @@ mod tests {
                 }
             });
             let client = Client::new(clock, fake_client_http, cx);
-            crate::init(client, cx);
+            init_with_app_updates(client, true, cx);
         });
 
         let auto_updater = cx.update(|cx| AutoUpdater::get(cx).expect("auto updater should exist"));

@@ -88,7 +88,7 @@ struct Args {
     /// Sets a custom directory for all user data (e.g., database, extensions, logs).
     /// This overrides the default platform-specific data directory location:
     #[cfg_attr(target_os = "macos", doc = "`~/Library/Application Support/Zed`.")]
-    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Zed`.")]
+    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Zed Math`.")]
     #[cfg_attr(
         not(any(target_os = "windows", target_os = "macos")),
         doc = "`$XDG_DATA_HOME/zed`."
@@ -481,8 +481,13 @@ fn run() -> Result<()> {
     // Set custom data directory before any path operations
     let user_data_dir = args.user_data_dir.clone();
     if let Some(dir) = &user_data_dir {
+        #[cfg(not(target_os = "windows"))]
         paths::set_custom_data_dir(dir);
+        #[cfg(target_os = "windows")]
+        paths::try_set_custom_data_dir(dir).context("Invalid --user-data-dir")?;
     }
+    #[cfg(target_os = "windows")]
+    let user_data_dir = user_data_dir.map(|_| paths::data_dir().to_string_lossy().into_owned());
 
     #[cfg(target_os = "linux")]
     let args = flatpak::set_bin_if_no_escape(args);
@@ -1114,7 +1119,7 @@ mod flatpak {
 #[cfg(target_os = "windows")]
 mod windows {
     use anyhow::Context;
-    use release_channel::app_identifier;
+    use paths::app_identifier;
     use windows::{
         Win32::{
             Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GENERIC_WRITE, GetLastError},
@@ -1150,7 +1155,8 @@ mod windows {
     impl InstalledApp for App {
         fn zed_version_string(&self) -> String {
             format!(
-                "Zed {}{}{} – {}",
+                "{} {}{}{} – {}",
+                release_channel::PRODUCT_NAME,
                 if *release_channel::RELEASE_CHANNEL_NAME == "stable" {
                     "".to_string()
                 } else {

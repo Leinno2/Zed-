@@ -99,12 +99,13 @@ use vim_mode_setting::VimModeSetting;
 use workspace::notifications::{NotificationId, dismiss_app_notification, show_app_notification};
 
 use workspace::{
-    AppState, MultiWorkspace, NewFile, NewWindow, OpenLog, OpenPathPromptMode, Panel, Toast,
+    AppState, MultiWorkspace, NewFile, NewWindow, OpenLog, OpenPathPromptMode, Pane, Panel,
     Workspace, WorkspaceSettings, create_and_open_local_file,
     notifications::simple_message_notification::MessageNotification, open_new,
 };
 use workspace::{CloseProject, CloseWindow, RestoreBanner, with_active_or_new_workspace};
-use workspace::{Pane, notifications::DetachAndPromptErr};
+#[cfg(not(target_os = "windows"))]
+use workspace::{Toast, notifications::DetachAndPromptErr};
 use zed_actions::{
     About, GetMerch, OpenAccountSettings, OpenBrowser, OpenDocs, OpenProjectTasks,
     OpenServerSettings, OpenSettingsFile, OpenStatusPage, OpenZedUrl, Quit,
@@ -1277,33 +1278,37 @@ fn register_actions(
                     theme_settings::reset_agent_buffer_font_size(cx);
                 }
             }
-        })
-        .register_action(|_, _: &install_cli::RegisterZedScheme, window, cx| {
-            cx.spawn_in(window, async move |workspace, cx| {
-                install_cli::register_zed_scheme(cx).await?;
-                workspace.update_in(cx, |workspace, _, cx| {
-                    struct RegisterZedScheme;
+        });
 
-                    workspace.show_toast(
-                        Toast::new(
-                            NotificationId::unique::<RegisterZedScheme>(),
-                            format!(
-                                "zed:// links will now open in {}.",
-                                ReleaseChannel::global(cx).display_name()
-                            ),
+    #[cfg(not(target_os = "windows"))]
+    workspace.register_action(|_, _: &install_cli::RegisterZedScheme, window, cx| {
+        cx.spawn_in(window, async move |workspace, cx| {
+            install_cli::register_zed_scheme(cx).await?;
+            workspace.update_in(cx, |workspace, _, cx| {
+                struct RegisterZedScheme;
+
+                workspace.show_toast(
+                    Toast::new(
+                        NotificationId::unique::<RegisterZedScheme>(),
+                        format!(
+                            "zed:// links will now open in {}.",
+                            ReleaseChannel::global(cx).display_name()
                         ),
-                        cx,
-                    )
-                })?;
-                Ok(())
-            })
-            .detach_and_prompt_err(
-                "Error registering zed:// scheme",
-                window,
-                cx,
-                |_, _, _| None,
-            );
+                    ),
+                    cx,
+                )
+            })?;
+            Ok(())
         })
+        .detach_and_prompt_err(
+            "Error registering zed:// scheme",
+            window,
+            cx,
+            |_, _, _| None,
+        );
+    });
+
+    workspace
         .register_action(open_project_settings_file)
         .register_action(open_project_tasks_file)
         .register_action(open_worktree_setup_tasks_file)
@@ -1357,7 +1362,8 @@ fn register_actions(
         })
         .register_action({
             move |workspace, _: &CloseProject, window, cx| {
-                let Some(window_handle) = window.window_handle().downcast::<MultiWorkspace>() else {
+                let Some(window_handle) = window.window_handle().downcast::<MultiWorkspace>()
+                else {
                     return;
                 };
                 let old_group_key = workspace.project_group_key(cx);
@@ -1371,19 +1377,16 @@ fn register_actions(
                 .detach_and_log_err(cx);
             }
         })
-        .register_action({
-            let app_state = app_state.clone();
-            move |_, _: &NewFile, _, cx| {
-                open_new(
-                    Default::default(),
-                    app_state.clone(),
-                    cx,
-                    |workspace, window, cx| {
-                        Editor::new_file(workspace, &Default::default(), window, cx)
-                    },
-                )
-                .detach_and_log_err(cx);
-            }
+        .register_action(move |_, _: &NewFile, _, cx| {
+            open_new(
+                Default::default(),
+                app_state.clone(),
+                cx,
+                |workspace, window, cx| {
+                    Editor::new_file(workspace, &Default::default(), window, cx)
+                },
+            )
+            .detach_and_log_err(cx);
         });
 
     #[cfg(not(target_os = "windows"))]
@@ -1735,7 +1738,7 @@ fn open_about_window(cx: &mut App) {
     let open_window = cx.open_window(
         WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("About Zed".into()),
+                title: Some(format!("About {}", release_channel::PRODUCT_NAME).into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(12.), px(12.))),
             }),

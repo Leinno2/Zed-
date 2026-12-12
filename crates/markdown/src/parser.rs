@@ -8,7 +8,12 @@ use pulldown_cmark::{
 use std::{ops::Range, sync::Arc};
 use util::markdown::generate_heading_slug;
 
-use crate::{html, path_range::PathWithRange};
+pub use crate::math_parser::MathDelimiter;
+use crate::{
+    MarkdownOptions, html,
+    math_parser::{MathSource, normalized_quote_text},
+    path_range::PathWithRange,
+};
 
 pub const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
@@ -80,7 +85,7 @@ impl ParseState {
                     }
                 }
             }
-            MarkdownEvent::Rule => {
+            MarkdownEvent::Rule | MarkdownEvent::Math { .. } => {
                 if self.depth == 0 && !range.is_empty() {
                     self.root_block_starts.push(range.start);
                     let root_block_index = self.root_block_starts.len() - 1;
@@ -147,7 +152,9 @@ fn build_heading_slugs(
                     inside_heading = false;
                 }
             }
-            MarkdownEvent::Text | MarkdownEvent::Code if inside_heading => {
+            MarkdownEvent::Text | MarkdownEvent::Code | MarkdownEvent::Math { .. }
+                if inside_heading =>
+            {
                 if heading_source_start.is_none() {
                     heading_source_start = Some(range.start);
                 }
@@ -273,12 +280,28 @@ fn yaml_frontmatter_candidate(text: &str) -> Option<&str> {
     None
 }
 
+#[cfg(test)]
 pub(crate) fn parse_markdown_with_options(
     text: &str,
     parse_html: bool,
     parse_heading_slugs: bool,
     parse_metadata_blocks: bool,
 ) -> ParsedMarkdownData {
+    parse_markdown(
+        text,
+        MarkdownOptions {
+            parse_html,
+            parse_heading_slugs,
+            render_metadata_blocks: parse_metadata_blocks,
+            ..Default::default()
+        },
+    )
+}
+
+pub(crate) fn parse_markdown(text: &str, options: MarkdownOptions) -> ParsedMarkdownData {
+    let parse_html = options.parse_html;
+    let parse_heading_slugs = options.parse_heading_slugs;
+    let parse_metadata_blocks = options.render_metadata_blocks;
     let mut state = ParseState::default();
     let mut language_names = HashSet::default();
     let mut language_paths = HashSet::default();
@@ -286,6 +309,7 @@ pub(crate) fn parse_markdown_with_options(
     let mut html_blocks = BTreeMap::default();
     let mut metadata_blocks = BTreeMap::default();
     let mut within_link = false;
+    let mut quote_depth: usize = 0;
     let mut within_code_block = false;
     let mut within_metadata = false;
     let mut within_table = false;
@@ -311,7 +335,8 @@ pub(crate) fn parse_markdown_with_options(
         }
     }
     let body_start = frontmatter.last().map_or(0, |(_, range)| range.end);
-    let parser = Parser::new_ext(&text[body_start..], PARSE_OPTIONS);
+    let body = MathSource::new(&text[body_start..], options.render_math);
+    let parser = Parser::new_ext(&body.text, PARSE_OPTIONS);
     let mut link_definition_spans = parser
         .reference_definitions()
         .iter()
@@ -321,8 +346,7 @@ pub(crate) fn parse_markdown_with_options(
     let mut parser = frontmatter
         .into_iter()
         .chain(
-            parser
-                .into_offset_iter()
+            body.events(parser)
                 .map(|(event, range)| (event, range.start + body_start..range.end + body_start)),
         )
         .peekable();
@@ -403,6 +427,36 @@ pub(crate) fn parse_markdown_with_options(
                     pulldown_cmark::Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(
                         ref info,
                     )) => {
+                        if info.trim() == "math"
+                            && let Some(content_range) = body.fence_content(range.start, body_start)
+                        {
+                            let mut nested_text = (state.depth > 0).then(String::new);
+                            for (event, _) in parser.by_ref() {
+                                match event {
+                                    pulldown_cmark::Event::Text(chunk)
+                                        if let Some(content) = &mut nested_text =>
+                                    {
+                                        content.push_str(&chunk);
+                                    }
+                                    pulldown_cmark::Event::End(MarkdownTagEnd::CodeBlock) => break,
+                                    _ => {}
+                                }
+                            }
+                            let normalized_text = nested_text
+                                .filter(|content| {
+                                    text.get(content_range.clone()) != Some(content.as_str())
+                                })
+                                .map(String::into_boxed_str);
+                            state.push_event(
+                                range,
+                                MarkdownEvent::Math {
+                                    content_range,
+                                    delimiter: MathDelimiter::Fence,
+                                    normalized_text,
+                                },
+                            );
+                            continue;
+                        }
                         within_code_block = true;
                         let code_block_source = &text[range.clone()];
                         let content_range = extract_code_block_content_range(code_block_source);
@@ -468,7 +522,10 @@ pub(crate) fn parse_markdown_with_options(
                             attrs,
                         }
                     }
-                    pulldown_cmark::Tag::BlockQuote(kind) => MarkdownTag::BlockQuote(kind),
+                    pulldown_cmark::Tag::BlockQuote(kind) => {
+                        quote_depth += 1;
+                        MarkdownTag::BlockQuote(kind)
+                    }
                     pulldown_cmark::Tag::List(start_number) => MarkdownTag::List(start_number),
                     pulldown_cmark::Tag::Item => MarkdownTag::Item,
                     pulldown_cmark::Tag::FootnoteDefinition(label) => {
@@ -509,6 +566,8 @@ pub(crate) fn parse_markdown_with_options(
             pulldown_cmark::Event::End(tag) => {
                 if let pulldown_cmark::TagEnd::Link = tag {
                     within_link = false;
+                } else if let pulldown_cmark::TagEnd::BlockQuote(_) = tag {
+                    quote_depth = quote_depth.saturating_sub(1);
                 } else if let pulldown_cmark::TagEnd::CodeBlock = tag {
                     within_code_block = false;
                 } else if let pulldown_cmark::TagEnd::MetadataBlock(_) = tag {
@@ -728,7 +787,23 @@ pub(crate) fn parse_markdown_with_options(
             pulldown_cmark::Event::TaskListMarker(checked) => {
                 state.push_event(range, MarkdownEvent::TaskListMarker(checked))
             }
-            pulldown_cmark::Event::InlineMath(_) | pulldown_cmark::Event::DisplayMath(_) => {}
+            pulldown_cmark::Event::InlineMath(_) | pulldown_cmark::Event::DisplayMath(_) => {
+                let Some((delimiter, width)) = MathDelimiter::opening(&text[range.clone()]) else {
+                    state.push_event(range, MarkdownEvent::Text);
+                    continue;
+                };
+                let content_range = range.start + width..range.end - width;
+                let normalized_text =
+                    normalized_quote_text(&text[content_range.clone()], quote_depth);
+                state.push_event(
+                    range,
+                    MarkdownEvent::Math {
+                        content_range,
+                        delimiter,
+                        normalized_text,
+                    },
+                );
+            }
         }
     }
 
@@ -767,7 +842,7 @@ fn build_footnote_definitions(
             MarkdownEvent::End(MarkdownTagEnd::FootnoteDefinition) => {
                 current_label = None;
             }
-            MarkdownEvent::Text if current_label.is_some() => {
+            MarkdownEvent::Text | MarkdownEvent::Math { .. } if current_label.is_some() => {
                 if let Some(label) = current_label.take() {
                     definitions.entry(label).or_insert(range.start);
                 }
@@ -831,6 +906,11 @@ pub enum MarkdownEvent {
     /// Text that differs from the markdown source - typically due to substitution of HTML entities
     /// and smart punctuation.
     SubstitutedText(String),
+    Math {
+        content_range: Range<usize>,
+        delimiter: MathDelimiter,
+        normalized_text: Option<Box<str>>,
+    },
     /// An inline code node.
     Code,
     /// An inline code node that differs from the markdown source due to escape decoding.

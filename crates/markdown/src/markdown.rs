@@ -1,4 +1,8 @@
 pub mod html;
+mod inline_math;
+mod math;
+mod math_parser;
+mod math_renderer;
 mod mermaid;
 pub mod parser;
 mod path_range;
@@ -10,7 +14,9 @@ use gpui::HitboxBehavior;
 use gpui::UnderlineStyle;
 use language::LanguageName;
 
+use inline_math::{InlineFormula, InlineLayout, InlineMathElement, MarkdownLineLayout};
 use log::Level;
+use math::MathState;
 use mermaid::{
     MermaidState, ParsedMarkdownMermaidDiagram, extract_mermaid_diagrams, render_mermaid_diagram,
 };
@@ -37,16 +43,18 @@ use gpui::{
     ImageFormat, ImageSource, InputHandler, KeyContext, Length, MouseButton, MouseDownEvent,
     MouseEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Stateful,
     StrikethroughStyle, StyleRefinement, StyledImage, StyledText, Subscription, Task, TextAlign,
-    TextLayout, TextRun, TextStyle, TextStyleRefinement, UTF16Selection, WrappedLineLayout,
-    actions, canvas, img, point, quad, relative, size,
+    TextRun, TextStyle, TextStyleRefinement, UTF16Selection, WrappedLineLayout, actions, canvas,
+    img, point, quad, relative, size,
 };
 use language::{
     Bias, CharClassifier, Language, LanguageRegistry, OffsetUtf16, ResolvedHighlights, Rope,
 };
 use parser::CodeBlockMetadata;
+#[cfg(test)]
+use parser::parse_markdown_with_options;
 use parser::{
     MarkdownEvent, MarkdownTag, MarkdownTagEnd, ParsedMetadataBlock, parse_links_only,
-    parse_markdown_with_options,
+    parse_markdown,
 };
 use pulldown_cmark::{Alignment, BlockQuoteKind};
 use sum_tree::TreeMap;
@@ -515,6 +523,7 @@ pub struct Markdown {
     language_registry: Option<Arc<LanguageRegistry>>,
     fallback_code_block_language: Option<LanguageName>,
     options: MarkdownOptions,
+    math: Option<Box<MathState>>,
     mermaid_state: MermaidState,
     _mermaid_theme_subscription: Option<Subscription>,
     /// Per-diagram view state (current tab, zoom, scroll position, and pending
@@ -537,6 +546,7 @@ pub struct Markdown {
 pub struct MarkdownOptions {
     pub parse_links_only: bool,
     pub parse_html: bool,
+    pub render_math: bool,
     pub render_mermaid_diagrams: bool,
     pub parse_heading_slugs: bool,
     pub render_metadata_blocks: bool,
@@ -710,6 +720,15 @@ impl Markdown {
     ) -> Self {
         let focus_handle = cx.focus_handle();
 
+        let math = options.render_math.then(|| {
+            cx.on_release(|markdown, cx| {
+                if let Some(math) = markdown.math.as_mut() {
+                    math.clear(cx);
+                }
+            })
+            .detach();
+            Box::default()
+        });
         let theme_subscription = if options.render_mermaid_diagrams {
             Some(
                 cx.observe_global::<theme::GlobalTheme>(|this: &mut Self, cx| {
@@ -736,6 +755,7 @@ impl Markdown {
             language_registry,
             fallback_code_block_language,
             options,
+            math,
             mermaid_state: MermaidState::default(),
             _mermaid_theme_subscription: theme_subscription,
             mermaid_views: HashMap::default(),
@@ -1078,6 +1098,12 @@ impl Markdown {
         cx.notify();
     }
 
+    pub fn reset_math_scroll(&self) {
+        if let Some(state) = &self.math {
+            state.reset_scroll();
+        }
+    }
+
     pub fn reset(&mut self, source: SharedString, cx: &mut Context<Self>) {
         if &source == self.source() {
             if self.pending_parse.is_none() && !self.options.defer_parsing {
@@ -1254,10 +1280,12 @@ impl Markdown {
         }
     }
 
-    /// Returns whether Markdown parsing or Mermaid rendering is in progress.
+    /// Returns whether Markdown parsing or background rendering is in progress.
     /// Unstarted deferred parsing does not count as pending.
     pub fn has_pending_render(&self) -> bool {
-        self.pending_parse.is_some() || self.mermaid_state.has_pending_render()
+        self.pending_parse.is_some()
+            || self.mermaid_state.has_pending_render()
+            || self.math.as_ref().is_some_and(|state| state.is_pending())
     }
 
     fn parse(&mut self, cx: &mut Context<Self>) {
@@ -1276,6 +1304,9 @@ impl Markdown {
             });
             self.active_root_block = None;
             self.images_by_source_offset.clear();
+            if let Some(math) = self.math.as_mut() {
+                math.clear(cx);
+            }
             self.mermaid_state.clear(cx);
             Self::notify_parsed(cx);
             return;
@@ -1291,16 +1322,12 @@ impl Markdown {
 
     fn start_background_parse(&self, cx: &Context<Self>) -> Task<()> {
         let source = self.source.clone();
-        let should_parse_links_only = self.options.parse_links_only;
-        let should_parse_html = self.options.parse_html;
-        let should_render_mermaid_diagrams = self.options.render_mermaid_diagrams;
-        let should_parse_heading_slugs = self.options.parse_heading_slugs;
-        let should_parse_metadata_blocks = self.options.render_metadata_blocks;
+        let options = self.options;
         let language_registry = self.language_registry.clone();
         let fallback = self.fallback_code_block_language.clone();
 
         let parsed = cx.background_spawn(async move {
-            if should_parse_links_only {
+            if options.parse_links_only {
                 return (
                     ParsedMarkdown {
                         events: Arc::from(parse_links_only(source.as_ref())),
@@ -1321,12 +1348,7 @@ impl Markdown {
                 );
             }
 
-            let parsed = parse_markdown_with_options(
-                &source,
-                should_parse_html,
-                should_parse_heading_slugs,
-                should_parse_metadata_blocks,
-            );
+            let parsed = parse_markdown(&source, options);
             let events = parsed.events;
             let language_names = parsed.language_names;
             let paths = parsed.language_paths;
@@ -1337,7 +1359,7 @@ impl Markdown {
             let footnote_definitions = parsed.footnote_definitions;
             let link_definition_spans = parsed.link_definition_spans;
             let has_untagged_code_block = parsed.has_untagged_code_block;
-            let mermaid_diagrams = if should_render_mermaid_diagrams {
+            let mermaid_diagrams = if options.render_mermaid_diagrams {
                 extract_mermaid_diagrams(&source, &events)
             } else {
                 BTreeMap::default()
@@ -1422,6 +1444,11 @@ impl Markdown {
             let (parsed, images_by_source_offset) = parsed.await;
 
             this.update(cx, |this, cx| {
+                if this.math.is_some() && this.should_reparse {
+                    this.pending_parse.take();
+                    this.parse(cx);
+                    return;
+                }
                 this.parsed_markdown = Arc::new(parsed);
                 this.images_by_source_offset = images_by_source_offset;
                 if this.active_root_block.is_some_and(|block_index| {
@@ -1646,6 +1673,7 @@ impl ParsedMarkdown {
                     active_link = Some((event_range.clone(), event_range.start));
                 }
                 MarkdownEvent::Text
+                | MarkdownEvent::Math { .. }
                 | MarkdownEvent::SubstitutedText(_)
                 | MarkdownEvent::Code
                 | MarkdownEvent::SubstitutedCode(_) => {
@@ -1735,12 +1763,7 @@ pub fn parse_non_rendered_source_ranges(
             ..Default::default()
         }
     } else {
-        let parsed = parse_markdown_with_options(
-            source,
-            options.parse_html,
-            options.parse_heading_slugs,
-            options.render_metadata_blocks,
-        );
+        let parsed = parse_markdown(source, options);
         ParsedMarkdown {
             events: Arc::from(parsed.events),
             link_definition_spans: Arc::from(parsed.link_definition_spans),
@@ -2781,8 +2804,13 @@ impl Element for MarkdownElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        self.markdown
-            .update(cx, |markdown, cx| markdown.ensure_parsed(cx));
+        let math_views = self.markdown.update(cx, |markdown, cx| {
+            markdown.ensure_parsed(cx);
+            markdown
+                .math
+                .as_mut()
+                .map(|math| math.update(&markdown.parsed_markdown, &self.style, window, cx))
+        });
 
         let theme = self.style.effective_theme(cx).clone();
         let colors = theme.colors();
@@ -3496,6 +3524,40 @@ impl Element for MarkdownElement {
                     MarkdownTagEnd::MetadataBlock(_) => {}
                     _ => log::debug!("unsupported markdown tag end: {:?}", tag),
                 },
+                MarkdownEvent::Math { delimiter, .. } => {
+                    let Some(text) = parsed_markdown.source.get(range.clone()) else {
+                        continue;
+                    };
+                    let view = math_views.as_ref().and_then(|views| views.get(&range.start));
+                    let result = view.and_then(|view| view.rendered());
+                    if delimiter.is_display() {
+                        if let (Some(view), Some(Ok(rendered))) = (view, &result) {
+                            let element = view.display(rendered, range.start, &self.style, window, cx);
+                            builder.push_display_math(text, range.clone(), element);
+                        } else {
+                            let source = builder.render_detached_text(text, range.clone(), Default::default());
+                            let fallback = div()
+                                .id(("math-source", range.start))
+                                .debug_selector(|| format!("math-source-{}", range.start))
+                                .w_full()
+                                .child(source)
+                                .when_some(result.and_then(Result::err), |el, error| {
+                                    el.tooltip(Tooltip::text(error))
+                                });
+                            builder.append_child(fallback.into_any_element());
+                        }
+                    } else {
+                        let start = builder.pending_line.text.len();
+                        builder.push_text(text, range.clone());
+                        if let Some(result) = result {
+                            let line = &mut builder.pending_line;
+                            line.formulas.push(InlineFormula {
+                                range: start..line.text.len(),
+                                result: result.map(|math| math.body.clone()),
+                            });
+                        }
+                    }
+                }
                 MarkdownEvent::Text => {
                     let text = &parsed_markdown.source[range.clone()];
                     if let Some(current_code_block_text) = &mut current_code_block_text {
@@ -3578,6 +3640,10 @@ impl Element for MarkdownElement {
                     );
                     builder.pop_div()
                 }
+                MarkdownEvent::SoftBreak | MarkdownEvent::HardBreak if math_views.is_some()
+                    && [index.saturating_sub(1), index + 1].into_iter().any(|other| {
+                        matches!(parsed_markdown.events.get(other), Some((_, MarkdownEvent::Math { delimiter, .. })) if delimiter.is_display())
+                    }) => {}
                 MarkdownEvent::SoftBreak if !self.style.soft_break_as_hard_break => {
                     builder.push_soft_break(range.clone());
                 }
@@ -4093,6 +4159,7 @@ impl DivStackEntry {
 struct PendingLine {
     text: String,
     runs: Vec<TextRun>,
+    formulas: Vec<InlineFormula>,
     source_mappings: Vec<SourceMapping>,
     /// Rendered (not source) indices, so chips hug the glyphs and ignore
     /// unrendered characters like the surrounding backticks
@@ -4348,6 +4415,52 @@ impl MarkdownElementBuilder {
         );
     }
 
+    fn push_display_math(&mut self, source: &str, source_range: Range<usize>, element: AnyElement) {
+        self.flush_text();
+        let line = Rc::new(RenderedLine {
+            layout: MarkdownLineLayout::Display {
+                source: source.to_owned().into(),
+                bounds: Cell::default(),
+            },
+            visible_bounds: Cell::new(None),
+            source_mappings: vec![SourceMapping {
+                rendered_index: 0,
+                source_index: source_range.start,
+            }],
+            source_end: source_range.end,
+            language: None,
+            text_align: TextAlign::Left,
+            highlights: self.highlights.highlights_for_line(source_range),
+            code_chips: SmallVec::new(),
+            is_source_anchor: false,
+        });
+        self.rendered_lines.push(line.clone());
+        self.append_child(
+            div()
+                .relative()
+                .w_full()
+                .child(
+                    canvas(
+                        move |area, window, _| {
+                            if let MarkdownLineLayout::Display { bounds, .. } = &line.layout {
+                                bounds.set(area);
+                            }
+                            line.visible_bounds
+                                .set(Some(area.intersect(&window.content_mask().bounds)));
+                            line
+                        },
+                        |_, line, window, _| line.paint_highlights(window),
+                    )
+                    .absolute()
+                    .size_full()
+                    .top_0()
+                    .left_0(),
+                )
+                .child(element)
+                .into_any_element(),
+        );
+    }
+
     fn push_list(&mut self, bullet_index: Option<u64>) {
         self.list_stack.push(ListStackEntry { bullet_index });
     }
@@ -4546,7 +4659,7 @@ impl MarkdownElementBuilder {
         let text = "\u{200B}";
         let styled_text = StyledText::new(text).with_runs(vec![text_style.to_run(text.len())]);
         self.rendered_lines.push(Rc::new(RenderedLine {
-            layout: styled_text.layout().clone(),
+            layout: MarkdownLineLayout::Text(styled_text.layout().clone()),
             visible_bounds: Cell::new(None),
             source_mappings: vec![SourceMapping {
                 rendered_index: 0,
@@ -4583,30 +4696,42 @@ impl MarkdownElementBuilder {
                     .highlights_for_line(first_mapping.source_index..self.current_source_index)
             })
             .unwrap_or_default();
-        let text = StyledText::new(line.text).with_runs(line.runs);
-        let rendered_line = Rc::new(RenderedLine {
-            layout: text.layout().clone(),
-            visible_bounds: Cell::new(None),
-            source_mappings: line.source_mappings,
-            source_end: self.current_source_index,
-            language: self
-                .code_block_stack
-                .last()
-                .and_then(|entry| entry.as_ref())
-                .cloned(),
-            text_align,
-            highlights,
-            code_chips: line.code_chips.into_iter().collect(),
-            is_source_anchor: false,
-        });
-        self.rendered_lines.push(rendered_line.clone());
-        self.append_child(
-            RenderedLineElement {
-                text,
-                line: rendered_line,
-            }
-            .into_any_element(),
-        );
+        let rendered_line = |layout| {
+            Rc::new(RenderedLine {
+                layout,
+                visible_bounds: Cell::new(None),
+                source_mappings: line.source_mappings,
+                source_end: self.current_source_index,
+                language: self
+                    .code_block_stack
+                    .last()
+                    .and_then(|entry| entry.as_ref())
+                    .cloned(),
+                text_align,
+                highlights,
+                code_chips: line.code_chips.into_iter().collect(),
+                is_source_anchor: false,
+            })
+        };
+        if line.formulas.is_empty() {
+            let text = StyledText::new(line.text).with_runs(line.runs);
+            let line = rendered_line(MarkdownLineLayout::Text(text.layout().clone()));
+            self.rendered_lines.push(line.clone());
+            self.append_child(RenderedLineElement { text, line }.into_any_element());
+        } else {
+            let layout = InlineLayout::new(line.text);
+            let rendered_line = rendered_line(MarkdownLineLayout::Inline(layout.clone()));
+            self.rendered_lines.push(rendered_line.clone());
+            self.append_child(
+                InlineMathElement {
+                    line: rendered_line,
+                    layout,
+                    runs: line.runs,
+                    formulas: line.formulas,
+                }
+                .into_any_element(),
+            );
+        }
     }
 
     fn build(mut self) -> RenderedMarkdown {
@@ -4688,7 +4813,7 @@ impl Element for RenderedLineElement {
 }
 
 struct RenderedLine {
-    layout: TextLayout,
+    layout: MarkdownLineLayout,
     visible_bounds: Cell<Option<Bounds<Pixels>>>,
     source_mappings: Vec<SourceMapping>,
     source_end: usize,
@@ -4710,10 +4835,6 @@ impl RenderedLine {
             return;
         }
         let wrapped_line_segments = self.wrapped_line_segments();
-        if wrapped_line_segments.is_empty() {
-            return;
-        }
-
         for (rendered_range, color) in &self.code_chips {
             self.for_each_bounds_in_rendered_range(
                 &wrapped_line_segments,
@@ -4755,10 +4876,6 @@ impl RenderedLine {
             return;
         }
         let wrapped_line_segments = self.wrapped_line_segments();
-        if wrapped_line_segments.is_empty() {
-            return;
-        }
-
         for (source_range, color) in &self.highlights {
             self.for_each_bounds_in_source_range(
                 &wrapped_line_segments,
@@ -4827,6 +4944,16 @@ impl RenderedLine {
         mut f: impl FnMut(Bounds<Pixels>),
     ) {
         let layout = &self.layout;
+        if let MarkdownLineLayout::Inline(inline) = layout {
+            inline.for_each_bounds(rendered_range, f);
+            return;
+        }
+        if let MarkdownLineLayout::Display { bounds, .. } = layout {
+            if !rendered_range.is_empty() {
+                f(bounds.get());
+            }
+            return;
+        }
         let line_bounds = layout.bounds();
         let line_height = layout.line_height();
 
@@ -5296,11 +5423,14 @@ impl RenderedText {
                 continue;
             }
 
+            let index = line.rendered_index_for_source_index(source_index);
+            if let Some(range) = line.layout.formula_range_at(index) {
+                return line.source_index_for_rendered_index(range.start)
+                    ..line.source_index_for_exclusive_rendered_end(range.end);
+            }
             let line_rendered_start = line.source_mappings.first().unwrap().rendered_index;
             let text = line.layout.text();
-            let rendered_index_in_line = text.floor_char_boundary(
-                line.rendered_index_for_source_index(source_index) - line_rendered_start,
-            );
+            let rendered_index_in_line = text.floor_char_boundary(index - line_rendered_start);
 
             let scope = line.language.as_ref().map(|l| l.default_scope());
             let classifier = CharClassifier::new(scope);
@@ -9255,7 +9385,7 @@ mod tests {
         }
     }
 
-    fn ensure_theme_initialized(cx: &mut TestAppContext) {
+    pub(super) fn ensure_theme_initialized(cx: &mut TestAppContext) {
         cx.update(|cx| {
             if !cx.has_global::<settings::SettingsStore>() {
                 settings::init(cx);

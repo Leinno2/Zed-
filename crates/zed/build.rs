@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn main() {
+fn main() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         // Add rpaths for libraries that webrtc-sys dlopens at runtime.
@@ -40,6 +40,7 @@ fn main() {
 
     // Populate git sha environment variable if git is available
     println!("cargo:rerun-if-changed=../../.git/logs/HEAD");
+    println!("cargo:rerun-if-env-changed=ZED_COMMIT_SHA");
     println!(
         "cargo:rustc-env=TARGET={}",
         std::env::var("TARGET").unwrap()
@@ -90,9 +91,13 @@ fn main() {
         }
 
         let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        println!("cargo:rerun-if-env-changed=ZED_CONPTY_PACKAGE");
         if matches!(target_arch.as_str(), "x86_64" | "aarch64")
             && let Err(error) = install_conpty(&target_arch)
         {
+            if std::env::var_os("ZED_CONPTY_PACKAGE").is_some() {
+                return Err(error);
+            }
             println!("cargo::warning=Failed to install ConPTY: {error}");
         }
 
@@ -107,6 +112,8 @@ fn main() {
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     prepare_app_icon_x11();
+
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -169,21 +176,28 @@ fn install_conpty(target_arch: &str) -> Result<(), String> {
                 out_dir.display()
             )
         })?;
-    let nupkg_path = out_dir.join("conpty.nupkg.zip");
     let extract_dir = out_dir.join("conpty");
 
     let system32 = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32");
 
-    run(Command::new(system32.join("curl.exe"))
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--output",
-        ])
-        .arg(&nupkg_path)
-        .arg(CONPTY_URL))?;
+    let nupkg_path = if let Some(package) = std::env::var_os("ZED_CONPTY_PACKAGE") {
+        let path = PathBuf::from(package);
+        println!("cargo:rerun-if-changed={}", path.display());
+        path
+    } else {
+        let path = out_dir.join("conpty.nupkg.zip");
+        run(Command::new(system32.join("curl.exe"))
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--output",
+            ])
+            .arg(&path)
+            .arg(CONPTY_URL))?;
+        path
+    };
 
     std::fs::create_dir_all(&extract_dir)
         .map_err(|error| format!("cannot create {}: {error}", extract_dir.display()))?;

@@ -37,6 +37,9 @@ settings_macros.workspace = true
 smallvec.workspace = true
 util.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+tempfile.workspace = true
+
 [dev-dependencies]
 fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
