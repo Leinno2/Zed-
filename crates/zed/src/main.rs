@@ -386,13 +386,6 @@ fn main() {
         .with_assets(Assets)
         .with_restart_arguments(restart_arguments);
 
-    let app_db = db::AppDatabase::new();
-    let system_id = app.background_executor().spawn(system_id());
-    let installation_id = app
-        .background_executor()
-        .spawn(installation_id(KeyValueStore::from_app_db(&app_db)));
-    let background_executor = app.background_executor();
-
     let (open_listener, mut open_rx) = OpenListener::new();
 
     let failed_single_instance_check = if *zed_env_vars::ZED_STATELESS
@@ -421,6 +414,16 @@ fn main() {
         println!("zed is already running");
         return;
     }
+
+    // Explorer can launch several processes for one selection. If forwarding
+    // processes race the first database migration, the editor may fall back
+    // to an in-memory database and lose its workspace on exit.
+    let app_db = db::AppDatabase::new();
+    let system_id = app.background_executor().spawn(system_id());
+    let installation_id = app
+        .background_executor()
+        .spawn(installation_id(KeyValueStore::from_app_db(&app_db)));
+    let background_executor = app.background_executor();
 
     let session_id = Uuid::new_v4().to_string();
     let session = app.background_executor().spawn(Session::new(
