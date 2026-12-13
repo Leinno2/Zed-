@@ -11,6 +11,41 @@ pub struct IpcHandshake {
     pub responses: ipc::IpcReceiver<CliResponse>,
 }
 
+#[cfg(target_os = "windows")]
+pub fn instance_pipe_name(identifier: &str) -> String {
+    format!(r"\\.\pipe\{identifier}-Named-Pipe")
+}
+
+#[cfg(target_os = "windows")]
+pub fn write_to_instance_pipe(identifier: &str, message: &str) -> std::io::Result<()> {
+    use std::{
+        fs::OpenOptions,
+        io::{ErrorKind, Write as _},
+        os::windows::fs::OpenOptionsExt as _,
+        time::{Duration, Instant},
+    };
+
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let name = instance_pipe_name(identifier);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match OpenOptions::new().write(true).share_mode(0).open(&name) {
+            Ok(mut pipe) => return pipe.write_all(message.as_bytes()),
+            Err(error) => {
+                // Explorer can launch one process per file, even before the mutex
+                // owner creates the pipe. Never retry a write that might have arrived.
+                if Instant::now() >= deadline
+                    || (error.kind() != ErrorKind::NotFound
+                        && error.raw_os_error() != Some(ERROR_PIPE_BUSY))
+                {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 /// Controls how CLI paths are opened — whether to reuse existing windows,
 /// create new ones, or add to the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

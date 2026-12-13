@@ -1122,10 +1122,7 @@ mod windows {
     use paths::app_identifier;
     use windows::{
         Win32::{
-            Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GENERIC_WRITE, GetLastError},
-            Storage::FileSystem::{
-                CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING, WriteFile,
-            },
+            Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError},
             System::Threading::CreateMutexW,
         },
         core::HSTRING,
@@ -1136,18 +1133,17 @@ mod windows {
     use std::path::{Path, PathBuf};
     use std::process::{ExitStatus, Stdio};
 
-    fn check_single_instance() -> bool {
+    fn check_single_instance() -> windows::core::Result<bool> {
         let mutex = unsafe {
             CreateMutexW(
                 None,
                 false,
                 &HSTRING::from(format!("{}-Instance-Mutex", app_identifier())),
-            )
-            .expect("Unable to create instance sync event")
+            )?
         };
         let last_err = unsafe { GetLastError() };
-        let _ = unsafe { CloseHandle(mutex) };
-        last_err != ERROR_ALREADY_EXISTS
+        unsafe { CloseHandle(mutex)? };
+        Ok(last_err != ERROR_ALREADY_EXISTS)
     }
 
     struct App(PathBuf);
@@ -1172,7 +1168,7 @@ mod windows {
         }
 
         fn launch(&self, ipc_url: String, user_data_dir: Option<&str>) -> anyhow::Result<()> {
-            if check_single_instance() {
+            if check_single_instance()? {
                 let mut cmd = std::process::Command::new(self.0.clone());
                 cmd.arg(ipc_url);
                 if let Some(dir) = user_data_dir {
@@ -1183,21 +1179,7 @@ mod windows {
                     .stderr(Stdio::null());
                 cmd.spawn()?;
             } else {
-                unsafe {
-                    let pipe = CreateFileW(
-                        &HSTRING::from(format!("\\\\.\\pipe\\{}-Named-Pipe", app_identifier())),
-                        GENERIC_WRITE.0,
-                        FILE_SHARE_MODE::default(),
-                        None,
-                        OPEN_EXISTING,
-                        FILE_FLAGS_AND_ATTRIBUTES::default(),
-                        None,
-                    )?;
-                    let message = ipc_url.as_bytes();
-                    let mut bytes_written = 0;
-                    WriteFile(pipe, Some(message), Some(&mut bytes_written), None)?;
-                    CloseHandle(pipe)?;
-                }
+                cli::write_to_instance_pipe(app_identifier(), &ipc_url)?;
             }
             Ok(())
         }

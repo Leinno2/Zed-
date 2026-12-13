@@ -1,5 +1,5 @@
 use std::{
-    os::windows::io::{FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::Arc,
     thread::JoinHandle,
 };
@@ -14,11 +14,10 @@ use paths::app_identifier;
 use util::{ResultExt, paths::parse_path_with_position};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GENERIC_WRITE, GetLastError, HANDLE},
-        Storage::FileSystem::{
-            CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
-            PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+        Foundation::{
+            ERROR_ALREADY_EXISTS, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
         },
+        Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile},
         System::{
             Pipes::{
                 ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_MESSAGE,
@@ -81,10 +80,10 @@ pub fn handle_single_instance(opener: OpenListener, args: &Args) -> bool {
     is_first_instance
 }
 
-fn with_pipe(f: &dyn Fn(String)) {
+fn create_instance_pipe(identifier: &str) -> std::io::Result<OwnedHandle> {
     let pipe = unsafe {
         CreateNamedPipeW(
-            &HSTRING::from(format!("\\\\.\\pipe\\{}-Named-Pipe", app_identifier())),
+            &HSTRING::from(cli::instance_pipe_name(identifier)),
             PIPE_ACCESS_INBOUND,
             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
             1,
@@ -95,14 +94,21 @@ fn with_pipe(f: &dyn Fn(String)) {
         )
     };
     if pipe.is_invalid() {
-        log::error!("Failed to create named pipe: {:?}", unsafe {
-            GetLastError()
-        });
-        return;
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
+}
+
+fn with_pipe(f: &dyn Fn(String)) {
+    let Some(pipe) = create_instance_pipe(app_identifier())
+        .context("Failed to create named pipe")
+        .log_err()
+    else {
+        return;
+    };
 
     loop {
-        if let Some(message) = retrieve_message_from_pipe(pipe)
+        if let Some(message) = retrieve_message_from_pipe(&pipe)
             .context("Failed to read from named pipe")
             .log_err()
         {
@@ -111,8 +117,16 @@ fn with_pipe(f: &dyn Fn(String)) {
     }
 }
 
-fn retrieve_message_from_pipe(pipe: HANDLE) -> anyhow::Result<String> {
-    unsafe { ConnectNamedPipe(pipe, None)? };
+fn retrieve_message_from_pipe(pipe: &OwnedHandle) -> anyhow::Result<String> {
+    let pipe = HANDLE(pipe.as_raw_handle());
+    // A fast client may have already connected, written its message and even
+    // closed its handle. The queued message is still readable in both cases.
+    if let Err(error) = unsafe { ConnectNamedPipe(pipe, None) }
+        && error.code() != ERROR_PIPE_CONNECTED.to_hresult()
+        && error.code() != ERROR_NO_DATA.to_hresult()
+    {
+        return Err(error.into());
+    }
     let message = retrieve_message_from_pipe_inner(pipe);
     unsafe { DisconnectNamedPipe(pipe).log_err() };
     message
@@ -152,7 +166,8 @@ fn split_paths_and_urls(paths_or_urls: &[String]) -> (Vec<String>, Vec<String>) 
 fn send_args_to_instance(args: &Args) -> anyhow::Result<()> {
     if let Some(dock_menu_action_idx) = args.dock_action {
         let url = format!("zed-dock-action://{}", dock_menu_action_idx);
-        return write_message_to_instance_pipe(url.as_bytes());
+        return cli::write_to_instance_pipe(app_identifier(), &url)
+            .context("Failed to send menu action to the running instance");
     }
 
     let (server, server_name) =
@@ -205,7 +220,7 @@ fn send_args_to_instance(args: &Args) -> anyhow::Result<()> {
         })
         .unwrap();
 
-    write_message_to_instance_pipe(url.as_bytes())?;
+    cli::write_to_instance_pipe(app_identifier(), &url)?;
     sender.join().unwrap()?;
     if let Some(exit_status) = exit_status.lock().take() {
         std::process::exit(exit_status);
@@ -221,7 +236,7 @@ fn forward_cli_request(
     responses: IpcReceiver<CliResponse>,
 ) -> anyhow::Result<Option<i32>> {
     requests.send(request)?;
-    // Zed.exe has no terminal to ask the first-run open behavior question in.
+    // The GUI has no terminal to ask the first-run open behavior question in.
     // Closing the channel leaves it unanswered, so nothing is saved to settings.
     drop(requests);
 
@@ -236,27 +251,32 @@ fn forward_cli_request(
     Ok(None)
 }
 
-fn write_message_to_instance_pipe(message: &[u8]) -> anyhow::Result<()> {
-    unsafe {
-        let pipe = CreateFileW(
-            &HSTRING::from(format!("\\\\.\\pipe\\{}-Named-Pipe", app_identifier())),
-            GENERIC_WRITE.0,
-            FILE_SHARE_MODE::default(),
-            None,
-            OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES::default(),
-            None,
-        )?;
-        WriteFile(pipe, Some(message), None, None)?;
-        CloseHandle(pipe)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{forward_cli_request, split_paths_and_urls};
+    use super::{
+        create_instance_pipe, forward_cli_request, retrieve_message_from_pipe, split_paths_and_urls,
+    };
     use cli::{CliRequest, CliResponse, ipc};
+
+    #[test]
+    fn read_launches_that_arrive_before_connect() -> anyhow::Result<()> {
+        use std::io::Write as _;
+
+        let identifier = format!("ZedMathTest-{}", uuid::Uuid::new_v4());
+        let pipe = create_instance_pipe(&identifier)?;
+        let mut first = std::fs::OpenOptions::new()
+            .write(true)
+            .open(cli::instance_pipe_name(&identifier))?;
+        first.write_all(b"zed-cli://first")?;
+        assert_eq!(retrieve_message_from_pipe(&pipe)?, "zed-cli://first");
+        drop(first);
+        drop(pipe);
+
+        let pipe = create_instance_pipe(&identifier)?;
+        cli::write_to_instance_pipe(&identifier, "zed-cli://second")?;
+        assert_eq!(retrieve_message_from_pipe(&pipe)?, "zed-cli://second");
+        Ok(())
+    }
 
     #[test]
     fn test_forward_cli_request_leaves_open_behavior_prompt_unanswered() {
