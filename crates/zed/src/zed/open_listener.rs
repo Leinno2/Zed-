@@ -1423,11 +1423,13 @@ mod tests {
             ("zed://file/C:/root/test.txt:10", "C:/root/test.txt:10"),
             ("zed://file/C%3A/root/test.txt", "C:/root/test.txt"),
             ("file:///C:/root/test.txt", "C:/root/test.txt"),
+            ("file:///C:/root/a%20b.md", "C:/root/a b.md"),
+            (r"C:\root\测量%20%FF.md:10", r"C:\root\测量%20%FF.md:10"),
         ] {
             let request = cx.update(|cx| {
                 OpenRequest::parse(
                     RawOpenRequest {
-                        urls: vec![input.into()],
+                        urls: vec![crate::parse_url_arg(input, cx)],
                         ..Default::default()
                     },
                     cx,

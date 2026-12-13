@@ -2288,21 +2288,24 @@ impl ToString for IdType {
 }
 
 fn parse_url_arg(arg: &str, cx: &App) -> String {
-    match std::fs::canonicalize(Path::new(&arg)) {
-        Ok(path) => format!("file://{}", path.display()),
-        Err(_) => {
+    let path = match std::fs::canonicalize(arg) {
+        Ok(path) => path,
+        Err(_)
             if arg.starts_with("file://")
                 || arg.starts_with("zed://")
                 || arg.starts_with("zed-cli://")
                 || arg.starts_with("ssh://")
-                || parse_zed_link(arg, cx).is_some()
-            {
-                arg.into()
-            } else {
-                format!("file://{arg}")
-            }
+                || parse_zed_link(arg, cx).is_some() =>
+        {
+            return arg.into();
         }
-    }
+        Err(_) => PathBuf::from(arg),
+    };
+    let path = path.to_string_lossy();
+    // Explorer passes literal paths. OpenRequest decodes percent escapes in file URLs once.
+    #[cfg(target_os = "windows")]
+    let path = path.replace('%', "%25");
+    format!("file://{path}")
 }
 
 fn load_embedded_fonts(cx: &App) {

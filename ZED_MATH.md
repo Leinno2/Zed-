@@ -106,4 +106,4 @@ pwsh -File ./script/bundle-windows.ps1 -Architecture x86_64
 
 静态检查在 Bash 中运行 `./script/clippy -p cli -p paths -p markdown -p markdown_preview -p language -p workspace -p zed --locked`。回归打印时可用上面的公式和打印样式，确认独立公式的右侧编号、中文与矩阵在 PDF 中完整，再锁定目标 PDF 验证失败时旧文件保持原样。
 
-检查 Windows 集成时，使用带中文和空格的路径。在编辑器退出及已启动两种状态下分别验证双击文件、右键打开文件夹、从空白处打开当前目录。确认 `bin\zed.exe --version` 指向同一安装目录中的 `ZedMath.exe`。在默认应用中仅修改测试用的类型，确认其他类型及官方 Zed 的注册项不受影响。
+检查 Windows 集成时，使用带中文和空格的路径。在编辑器退出及已启动两种状态下分别验证双击文件、右键打开文件夹、从空白处打开当前目录。在同一个目录中分别打开 `测量%20结果.md` 和 `测量 结果.md`，确认它们是两个不同的文件。确认 `bin\zed.exe --version` 指向同一安装目录中的 `ZedMath.exe`。在默认应用中仅修改测试用的类型，确认其他类型及官方 Zed 的注册项不受影响。
