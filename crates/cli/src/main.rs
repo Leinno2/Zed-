@@ -1220,27 +1220,70 @@ mod windows {
         }
     }
 
+    fn editor_path(cli: &Path) -> anyhow::Result<PathBuf> {
+        let directory = cli.parent().context("no parent path for cli")?;
+        // Only development builds have cli.exe and zed.exe side by side.
+        // An installed bin\zed.exe must never fall back to launching itself.
+        let mut locations = vec!["../ZedMath.exe", "../lib/zed/zed-editor.exe"];
+        if cli
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("cli.exe"))
+        {
+            locations.push("./zed.exe");
+        }
+        locations
+            .iter()
+            .map(|path| directory.join(path))
+            .find(|path| path.is_file())
+            .with_context(|| format!("could not find any of: {}", locations.join(", ")))?
+            .canonicalize()
+            .context("could not resolve the editor executable")
+    }
+
     impl Detect {
         pub fn detect(path: Option<&Path>) -> anyhow::Result<impl InstalledApp> {
             let path = if let Some(path) = path {
-                path.to_path_buf().canonicalize()?
+                path.canonicalize()?
             } else {
-                let cli = std::env::current_exe()?;
-                let dir = cli.parent().context("no parent path for cli")?;
-
-                // ../Zed.exe is the standard, lib/zed is for MSYS2, ./zed.exe is for the target
-                // directory in development builds.
-                let possible_locations = ["../Zed.exe", "../lib/zed/zed-editor.exe", "./zed.exe"];
-                possible_locations
-                    .iter()
-                    .find_map(|p| dir.join(p).canonicalize().ok().filter(|path| path != &cli))
-                    .context(format!(
-                        "could not find any of: {}",
-                        possible_locations.join(", ")
-                    ))?
+                editor_path(&std::env::current_exe()?)?
             };
 
             Ok(App(path))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::editor_path;
+        use std::fs;
+
+        #[test]
+        fn bundled_cli_ignores_legacy_editor_and_itself() -> anyhow::Result<()> {
+            let root = tempfile::tempdir()?;
+            let install = root.path().join("测试 Zed Math");
+            fs::create_dir_all(install.join("bin"))?;
+            let cli = install.join("bin/Zed.exe");
+            fs::write(&cli, "")?;
+            fs::write(install.join("Zed.exe"), "")?;
+            assert!(editor_path(&cli).is_err());
+            let editor = install.join("ZedMath.exe");
+            fs::write(&editor, "")?;
+            assert_eq!(editor_path(&cli)?, editor.canonicalize()?);
+            Ok(())
+        }
+
+        #[test]
+        fn development_cli_finds_cargo_output() -> anyhow::Result<()> {
+            let root = tempfile::tempdir()?;
+            let directory = root.path().join("debug");
+            fs::create_dir(&directory)?;
+            let editor = directory.join("zed.exe");
+            fs::write(&editor, "")?;
+            assert_eq!(
+                editor_path(&directory.join("cli.exe"))?,
+                editor.canonicalize()?
+            );
+            Ok(())
         }
     }
 }

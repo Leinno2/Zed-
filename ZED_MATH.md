@@ -66,25 +66,34 @@ $$
 </style>
 ```
 
+## 在 Windows 中打开文件和文件夹
+
+安装后，右键单个文件、文件夹或文件夹内的空白处，选择 **使用 Zed Math 打开**（英文菜单为 **Open with Zed Math**）。在 Windows 11 上先选择 **显示更多选项**，或按 `Shift+F10`。这条命令也适用于没有扩展名的文件。
+
+要让双击文件时默认启动 Zed Math，在安装完成页勾选 **打开 Windows“默认应用”设置，选择用 Zed Math 打开的文件类型**。也可以稍后打开 **设置 → 应用 → 默认应用**，搜索 **Zed Math**。选中 `.md`、`.txt`、`.tex`、`.py` 等想迁移的类型，逐个将默认应用设为 **Zed Math**。另一种方法是右键文件，选择 **打开方式 → 选择其他应用 → Zed Math → 始终**。
+
+安装器只为当前用户登记候选应用，不会替你修改默认打开方式。注意区分官方 **Zed** 和 **Zed Math**。如果列表里找不到 Zed Math，可浏览到本版安装目录，选择 `ZedMath.exe`。保留 PDF 阅读器作为 `.pdf` 的默认应用，以便在导出后自动查看文件。
+
 ## 与正式版并存
 
 | 项目 | 默认位置 |
 | --- | --- |
-| 程序 | `%LOCALAPPDATA%\Programs\Zed Math\Zed.exe` |
+| 程序 | `%LOCALAPPDATA%\Programs\Zed Math\ZedMath.exe` |
 | 设置和快捷键 | `%APPDATA%\Zed Math` |
 | 数据库、扩展、缓存和日志 | `%LOCALAPPDATA%\Zed Math` |
 
 第一次打开工作区时，若检测到正式版配置，可选择 **Import** 或 **Skip**。导入只复制 `settings.json` 和 `keymap.json`，保留注释和已有文件。文件缺失时跳过，失败可以重试。之后两边的修改各自保存。使用 `--user-data-dir X` 时，配置在 `X\config`，导入来源也隔离到 `X\Zed`。
 
-安装器保留原有 PATH、文件关联、`zed://` 协议和资源管理器右键菜单。若要从命令行启动，请显式指定本版本的 `bin\zed.exe`。更新时退出 Zed Math，再运行新版安装器。卸载时保留个人配置和数据。
+更新时退出 Zed Math，再运行新版安装器，使用原 Zed Math 安装目录。1.34.2 起图形程序改名为 `ZedMath.exe`。从 1.34.0 或 1.34.1 直接升级时，安装器会在新版安装成功后清理已知旧版本的主程序。自行创建的快捷方式需要改指向新文件。命令行仍使用安装目录中的 `bin\zed.exe`。原有 PATH、`zed://` 协议和官方 Zed 的菜单保持不变。
 
-需要回退时，先退出 Zed Math，备份上表中的配置和数据目录，再运行保存的 1.34.0 安装器，使用原 Zed Math 安装目录。原版公式预览仍可使用，已导出的 PDF 会保留。
+如需卸载或回退，先把已迁移的文件类型切换到其他应用，退出 Zed Math 并备份上表中的配置和数据。卸载当前版本以清理文件关联候选项和右键命令，个人配置和数据会保留。需要回退时再安装 1.34.1，仍可预览公式和导出 PDF。旧版的图形程序名为 `Zed.exe`。
 
 ## 从 fork 构建
 
 在干净的检出目录中使用仓库指定的 Rust 工具链和 [Windows 开发环境](./docs/src/development/windows.md)。需要 MSVC x64、Spectre 库、Windows SDK（含 `fxc.exe`）、CMake、PowerShell 7.4 或更高版本和 Inno Setup 6。构建机可联网下载依赖。下面的命令在具备开发环境的 PowerShell 中运行。
 
 ```powershell
+cargo test --locked -p cli --bin cli
 cargo test --locked -p markdown
 cargo test --locked -p markdown_preview
 cargo test --locked -p settings zed_import
@@ -95,4 +104,6 @@ pwsh -File ./script/bundle-windows.ps1 -Architecture x86_64
 
 打包脚本仅接受 `dev` 渠道和 x64，会校验 ConPTY 包摘要、生成许可清单，并在 Cargo 目标目录写入安装器和配套的 `.exe.json`。后者记录 Git 提交、各程序的 SHA-256 和安装器的实际签名状态。
 
-静态检查在 Bash 中运行 `./script/clippy -p markdown -p markdown_preview -p language -p workspace -p zed --locked`。回归打印时可用上面的公式和打印样式，确认独立公式的右侧编号、中文与矩阵在 PDF 中完整，再锁定目标 PDF 验证失败时旧文件保持原样。
+静态检查在 Bash 中运行 `./script/clippy -p cli -p paths -p markdown -p markdown_preview -p language -p workspace -p zed --locked`。回归打印时可用上面的公式和打印样式，确认独立公式的右侧编号、中文与矩阵在 PDF 中完整，再锁定目标 PDF 验证失败时旧文件保持原样。
+
+检查 Windows 集成时，使用带中文和空格的路径。在编辑器退出及已启动两种状态下分别验证双击文件、右键打开文件夹、从空白处打开当前目录。确认 `bin\zed.exe --version` 指向同一安装目录中的 `ZedMath.exe`。在默认应用中仅修改测试用的类型，确认其他类型及官方 Zed 的注册项不受影响。

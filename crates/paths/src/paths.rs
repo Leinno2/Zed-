@@ -14,7 +14,8 @@ mod windows_profile;
 /// A default editorconfig file name to use when resolving project settings.
 pub const EDITORCONFIG_NAME: &str = ".editorconfig";
 
-/// The binary name. Windows keeps the bundled CLI's relative path to Zed.exe.
+/// The Cargo binary name. Windows also uses it to locate the official Zed
+/// profile for import, independently of the installed ZedMath.exe filename.
 pub const APP_NAME: &str = "Zed";
 
 const WINDOWS_PROFILE: &str = "Zed Math";
