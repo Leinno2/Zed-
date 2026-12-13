@@ -303,12 +303,25 @@ fn validate_source(path: &Path) -> Result<()> {
 }
 
 fn check_distinct_files(source: &Path, target: &Path) -> Result<()> {
-    if target.try_exists()? {
-        ensure!(
-            !same_file::is_same_file(source, target)?,
-            "The Markdown and PDF refer to the same file"
-        );
-    }
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    // An exclusive reader can deny data access even when the file ID is
+    // available. Checking the ID must not prevent saving an unrelated source.
+    let identity = |path: &Path| {
+        let file = std::fs::File::options().access_mode(0).open(path)?;
+        same_file::Handle::from_file(file)
+    };
+    let output = match identity(target) {
+        Ok(handle) => handle,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not inspect {}", target.display()));
+        }
+    };
+    ensure!(
+        identity(source)? != output,
+        "The Markdown and PDF refer to the same file"
+    );
     Ok(())
 }
 

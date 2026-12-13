@@ -453,6 +453,7 @@ fn replace_is_atomic_with_an_exclusive_reader() -> Result<()> {
         .read(true)
         .share_mode(0)
         .open(&target)?;
+    System.check_before_save(&source)?;
     assert!(System.replace(&source, &target, b"new").is_err());
     drop(reader);
     assert_eq!(fs::read(&target)?, b"previous");
@@ -465,11 +466,18 @@ fn replace_is_atomic_with_an_exclusive_reader() -> Result<()> {
     fs::hard_link(&source, &alias)?;
     assert!(System.replace(&source, &alias, b"new").is_err());
     fs::hard_link(&source, alias.with_extension("md"))?;
+    let alias_reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&alias)?;
     assert!(
         System
             .check_before_save(&alias.with_extension("md"))
-            .is_err()
+            .expect_err("same identity despite the exclusive lock")
+            .to_string()
+            .contains("refer to the same file")
     );
+    drop(alias_reader);
     assert_eq!(fs::read(&source)?, b"markdown");
     Ok(())
 }
