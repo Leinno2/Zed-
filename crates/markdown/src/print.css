@@ -1,0 +1,105 @@
+@page {
+    size: A4 portrait;
+    margin: 10mm;
+}
+
+:where(html) {
+    print-color-adjust: exact;
+    color-scheme: light;
+}
+
+:where(body) {
+    margin: 0;
+    padding: 0;
+    color: #1d2530;
+    background: white;
+    font: 12pt/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+    overflow-wrap: anywhere;
+}
+
+:where(h1, h2, h3, h4, h5, h6) {
+    margin: 1.1em 0 .4em;
+    line-height: 1.3;
+    break-after: avoid;
+}
+
+:where(body > :first-child) { margin-top: 0 }
+:where(body > :last-child) { margin-bottom: 0 }
+:where(p, ul, ol, dl, pre, blockquote, figure, table) { margin: .75em 0 }
+:where(p, li) { widows: 2; orphans: 2 }
+:where(ul, ol) { padding-left: 1.7em }
+:where(li > ul, li > ol) { margin-block: .25em }
+:where(a) { color: #125cb1; text-decoration: underline }
+:where(blockquote) { padding-left: 1em; border-left: 3px solid #b5c2d2; color: #43516a }
+:where(hr) { border: 0; border-top: 1px solid #b5c2d2 }
+
+:where(table, tr, figure, img, pre, .math-display) { break-inside: avoid }
+:where(table) { width: 100%; border-collapse: collapse }
+:where(th, td) { border: 1px solid #c8d1dc; padding: .35em .55em }
+:where(table:has(.math-display) :is(th, td)) { overflow-wrap: break-word }
+:where(th) { background: #eff3f8 }
+:where(img) { max-width: 100%; height: auto; vertical-align: middle }
+:where(p:has(> img:only-child), p:has(> .missing-image:only-child)) {
+    text-align: center;
+    break-inside: avoid;
+}
+:where(.missing-image) {
+    display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
+    color: #5d6777;
+    background: #f6f8fb;
+    border: 1px dashed #9eaabd;
+    padding: .45em .85em;
+    font-size: .9em;
+}
+:where(figcaption, .caption) { break-before: avoid; text-align: center }
+:where(.caption:has(+ table)) { break-before: auto; break-after: avoid }
+
+:where(pre, code, kbd) {
+    font-family: "Cascadia Mono", Consolas, "Microsoft YaHei", monospace;
+    font-size: .9em;
+}
+:where(pre) {
+    padding: .85em 1em;
+    border-radius: 4px;
+    background: #f3f6fa;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+    line-height: 1.45;
+}
+:where(pre > code) { font-size: inherit }
+:where(:not(pre) > code, kbd) { background: #eef2f6; padding-inline: .2em }
+:where(.syntax-comment) { color: #596d65; font-style: italic }
+:where(.syntax-string) { color: #146144 }
+:where(.syntax-keyword, .syntax-tag, .syntax-operator) { color: #ad2146 }
+:where(.syntax-number, .syntax-constant, .syntax-boolean) { color: #034e9d }
+:where(.syntax-attribute, .syntax-function, .syntax-label) { color: #6736a3 }
+:where(.syntax-type, .syntax-constructor, .syntax-enum, .syntax-property) { color: #924306 }
+
+:where(.math-display) {
+    display: flex;
+    align-items: center;
+    margin: .7em 0;
+}
+
+:where(.math-body) {
+    min-width: 0;
+    flex: 1;
+    text-align: center;
+}
+
+:where(.math-body > svg) {
+    display: block;
+    max-width: 100%;
+    margin: auto;
+}
+
+:where(.math-tag) {
+    flex: none;
+    margin-left: .75em;
+}
+
+:where(.math-tag > svg) { display: block }
+:where(.math-error) { white-space: pre-wrap; overflow-wrap: anywhere }

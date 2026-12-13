@@ -2239,6 +2239,29 @@ impl Pane {
         save_intent: SaveIntent,
         cx: &mut AsyncWindowContext,
     ) -> Result<bool> {
+        Self::save_item_in_tab(
+            project,
+            pane,
+            item.item_id(),
+            item,
+            save_intent,
+            async |_, _| Ok(()),
+            cx,
+        )
+        .await
+    }
+
+    /// A preview can own an editor without a separate editor tab. Keep prompts
+    /// attached to the tab while saving the editor captured before the prompt.
+    pub async fn save_item_in_tab(
+        project: Entity<Project>,
+        pane: Entity<Pane>,
+        tab_id: EntityId,
+        item: &dyn ItemHandle,
+        save_intent: SaveIntent,
+        validate_new_path: impl AsyncFnOnce(&std::path::Path, &mut AsyncWindowContext) -> Result<()>,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<bool> {
         const CONFLICT_MESSAGE: &str = "This file has changed on disk since you started editing it. Do you want to overwrite it?";
 
         const DELETED_MESSAGE: &str = "This file has been deleted on disk since you started editing it. Do you want to recreate it?";
@@ -2255,7 +2278,7 @@ impl Pane {
             }
             return Ok(true);
         };
-        let Some(item_ix) = pane.read_with(cx, |pane, _| pane.index_for_item(item)) else {
+        let Some(item_ix) = pane.read_with(cx, |pane, _| pane.index_for_item_id(tab_id)) else {
             return Ok(true);
         };
 
@@ -2336,7 +2359,7 @@ impl Pane {
                     }
                     Ok(1) => {
                         pane.update_in(cx, |pane, window, cx| {
-                            pane.remove_item(item.item_id(), false, true, window, cx)
+                            pane.remove_item(tab_id, false, true, window, cx)
                         })?;
                     }
                     _ => return Ok(false),
@@ -2437,7 +2460,7 @@ impl Pane {
 
             if can_save {
                 pane.update_in(cx, |pane, window, cx| {
-                    pane.unpreview_item_if_preview(item.item_id());
+                    pane.unpreview_item_if_preview(tab_id);
                     item.save(
                         SaveOptions {
                             format: should_format,
@@ -2471,6 +2494,7 @@ impl Pane {
                 else {
                     return Ok(false);
                 };
+                validate_new_path(&new_path, cx).await?;
 
                 let project_path = pane.update(cx, |pane, cx| {
                     pane.project
@@ -2498,7 +2522,7 @@ impl Pane {
                 save_task.await?;
                 if should_format {
                     pane.update_in(cx, |pane, window, cx| {
-                        pane.unpreview_item_if_preview(item.item_id());
+                        pane.unpreview_item_if_preview(tab_id);
                         item.save(
                             SaveOptions {
                                 format: true,

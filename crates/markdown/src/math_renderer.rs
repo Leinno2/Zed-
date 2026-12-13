@@ -271,6 +271,35 @@ struct MathSvg {
     descent: f32,
 }
 
+#[cfg(windows)]
+pub(super) fn print_math(source: &str, display: bool) -> Result<(String, Option<String>)> {
+    // Half alpha cannot occur in an 8-bit TeX color. Mark only the inherited
+    // paint so even an explicit #010203 survives a change of print color.
+    const EM: f32 = 16.0;
+    let inherited = Color::new(1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0, 0.5);
+    let (body, tag) = typeset(source, display, inherited)?;
+    let vector = |list| -> Result<String> {
+        let MathSvg {
+            svg,
+            width,
+            descent,
+            ..
+        } = math_svg(list, EM)?;
+        let (_, attributes) = svg
+            .split_once("<svg ")
+            .context("Missing formula viewport")?;
+        Ok(format!(
+            r#"<svg style="width:{}em;height:auto;vertical-align:{}em" {}"#,
+            width / EM,
+            -descent / EM,
+            attributes
+                .replace(r#"rgb(1,2,3)" fill-opacity="0.5""#, r#"currentColor""#)
+                .replace(r#"rgb(1,2,3)" stroke-opacity="0.5""#, r#"currentColor""#)
+        ))
+    };
+    Ok((vector(body)?, tag.map(vector).transpose()?))
+}
+
 fn math_svg(mut list: DisplayList, font_size: f32) -> Result<MathSvg> {
     let em = f64::from(font_size);
     let width = (list.width * em) as f32;

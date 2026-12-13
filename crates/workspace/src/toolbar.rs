@@ -149,6 +149,7 @@ impl Render for Toolbar {
                                     .h_8()
                                     .flex_row_reverse()
                                     .when(has_left_items, |this| this.flex_none())
+                                    .when(!has_left_items, |this| this.ml_auto())
                                     .justify_end()
                                     .children(self.right_items().map(|item| item.to_any())),
                             )

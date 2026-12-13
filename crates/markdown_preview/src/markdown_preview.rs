@@ -3,6 +3,20 @@ use workspace::Workspace;
 
 pub mod markdown_preview_settings;
 pub mod markdown_preview_view;
+#[cfg(windows)]
+mod pdf_export;
+
+#[cfg(windows)]
+pub use pdf_export::PdfExportToolbar;
+
+#[cfg(windows)]
+actions!(
+    markdown,
+    [
+        /// Exports the full Markdown preview to a PDF beside the source file.
+        ExportToPDF
+    ]
+);
 
 pub use zed_actions::preview::markdown::{OpenPreview, OpenPreviewToTheSide};
 

@@ -6,6 +6,8 @@ mod math_renderer;
 mod mermaid;
 pub mod parser;
 mod path_range;
+#[cfg(windows)]
+pub mod print;
 mod selection;
 
 use base64::Engine as _;

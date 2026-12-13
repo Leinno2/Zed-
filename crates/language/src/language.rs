@@ -1086,7 +1086,12 @@ impl Language {
         };
         let text_len = text.source_len();
         let highlights = if text_len > MAX_TEXT_HIGHLIGHT_ENTRY_BYTES {
-            self.compute_resolved_highlights(grammar, &highlights_config.query, text)
+            self.compute_resolved_highlights(
+                grammar,
+                &highlights_config.query,
+                text,
+                grammar.highlight_map(),
+            )
         } else {
             let key = TextHighlightKey::new(text.source_chunks(), text_len);
             match highlights_config
@@ -1100,7 +1105,12 @@ impl Language {
                     highlights_config.text_highlight_cache.insert(
                         key,
                         cached_text,
-                        self.compute_resolved_highlights(grammar, &highlights_config.query, text),
+                        self.compute_resolved_highlights(
+                            grammar,
+                            &highlights_config.query,
+                            text,
+                            grammar.highlight_map(),
+                        ),
                     )
                 }
             }
@@ -1114,13 +1124,30 @@ impl Language {
         }
     }
 
+    pub fn highlight_text_with_theme(
+        &self,
+        text: &str,
+        theme: &SyntaxTheme,
+    ) -> impl Iterator<Item = (Range<usize>, HighlightId)> + use<> {
+        // The shared cache and the grammar's highlight IDs belong to the editor theme.
+        let highlights = if let Some(grammar) = &self.grammar
+            && let Some(config) = &grammar.highlights_config
+        {
+            let map = build_highlight_map(config.query.capture_names(), theme);
+            self.compute_resolved_highlights(grammar, &config.query, text, map)
+        } else {
+            ResolvedHighlights::default()
+        };
+        highlights.runs_in_range(0..text.len())
+    }
+
     fn compute_resolved_highlights(
         &self,
         grammar: &Arc<Grammar>,
         query: &tree_sitter::Query,
         text: &(impl HighlightSource + ?Sized),
+        highlight_map: HighlightMap,
     ) -> ResolvedHighlights {
-        let highlight_map = grammar.highlight_map();
         let text_len = text.source_len();
         let tree = match text.parse(grammar) {
             Ok(tree) => tree,

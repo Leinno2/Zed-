@@ -45,6 +45,7 @@ theme_settings.workspace = true
 ttf-parser.workspace = true
 ui.workspace = true
 unicode-linebreak.workspace = true
+url.workspace = true
 usvg.workspace = true
 util.workspace = true
 
@@ -60,4 +61,5 @@ language = { workspace = true, features = ["test-support"] }
 languages = { workspace = true, features = ["load-grammars"] }
 managed_resources.workspace = true
 settings = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 util = { workspace = true, features = ["test-support"] }

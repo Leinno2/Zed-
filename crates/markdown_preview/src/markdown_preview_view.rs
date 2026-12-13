@@ -633,6 +633,23 @@ impl MarkdownPreviewView {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn export_to_pdf(
+        &mut self,
+        _: &crate::ExportToPDF,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::pdf_export::start(
+            self.workspace.clone(),
+            self.active_editor
+                .as_ref()
+                .map(|state| state.editor.clone()),
+            window,
+            cx,
+        );
+    }
+
     fn find_canonical_editor(&self, workspace: &Workspace, cx: &App) -> Option<Entity<Editor>> {
         let current = self.active_editor.as_ref()?.editor.clone();
         let our_buffer = current.read(cx).buffer().read(cx).as_singleton()?;
@@ -1914,7 +1931,10 @@ impl Render for MarkdownPreviewView {
         let bg_color = theme.colors().editor_background;
         let preview_font_size = ThemeSettings::get_global(cx).markdown_preview_font_size(cx);
         let hovered_url = self.hovered_url.clone();
-        div()
+        let container = div();
+        #[cfg(windows)]
+        let container = container.on_action(cx.listener(Self::export_to_pdf));
+        container
             .image_cache(self.image_cache.clone())
             .id("MarkdownPreview")
             .key_context("MarkdownPreview")
@@ -1954,6 +1974,8 @@ impl Render for MarkdownPreviewView {
                             let markdown_element = self.render_markdown_element(&theme, window, cx);
                             let markdown = self.markdown.clone();
                             let max_width = MarkdownPreviewSettings::get_global(cx).max_width;
+                            #[cfg(windows)]
+                            let preview = cx.weak_entity();
                             let content = right_click_menu("markdown-preview-context-menu")
                                 .trigger(move |_, _, _| markdown_element)
                                 .maybe_menu(move |window, cx| {
@@ -1964,14 +1986,17 @@ impl Render for MarkdownPreviewView {
                                         markdown.context_menu_selected_text().cloned();
                                     let selected_markdown =
                                         markdown.context_menu_selected_markdown().cloned();
-                                    if context_menu_link.is_none()
-                                        && selected_text.is_none()
-                                        && selected_markdown.is_none()
-                                    {
+                                    let can_copy = context_menu_link.is_some()
+                                        || selected_text.is_some()
+                                        || selected_markdown.is_some();
+                                    if !cfg!(windows) && !can_copy {
                                         return None;
                                     }
+                                    #[cfg(windows)]
+                                    let preview = preview.clone();
                                     Some(ContextMenu::build(window, cx, move |menu, _, _cx| {
-                                        menu.when_some(focus, |menu, focus| menu.context(focus))
+                                        let menu = menu
+                                            .when_some(focus, |menu, focus| menu.context(focus))
                                             .when_some(selected_text, |menu, text| {
                                                 menu.entry(
                                                     "Copy",
@@ -2004,7 +2029,17 @@ impl Render for MarkdownPreviewView {
                                                         ClipboardItem::new_string(url.to_string()),
                                                     );
                                                 })
-                                            })
+                                            });
+                                        #[cfg(windows)]
+                                        let menu =
+                                            menu.when(can_copy, |menu| menu.separator()).entry(
+                                                "Export to PDF",
+                                                Some(Box::new(crate::ExportToPDF)),
+                                                move |window, cx| {
+                                                    crate::pdf_export::invoke(&preview, window, cx)
+                                                },
+                                            );
+                                        menu
                                     }))
                                 });
                             div()
@@ -2333,7 +2368,7 @@ mod persistence {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::CloseAndReturnToEditor;
     use crate::markdown_preview_view::ImageSource;
     use crate::markdown_preview_view::Resource;
@@ -4507,7 +4542,7 @@ mod tests {
         (multi_workspace, editor)
     }
 
-    fn open_preview_for_active_editor(
+    pub(crate) fn open_preview_for_active_editor(
         cx: &mut TestAppContext,
         multi_workspace: &WindowHandle<MultiWorkspace>,
     ) -> Entity<MarkdownPreviewView> {
@@ -5125,7 +5160,7 @@ mod tests {
         })
     }
 
-    async fn markdown_workspace(
+    pub(crate) async fn markdown_workspace(
         cx: &mut TestAppContext,
         files: serde_json::Value,
         lazy_language: bool,
@@ -5153,7 +5188,7 @@ mod tests {
         (project, workspace, multi_workspace)
     }
 
-    async fn open_project_file(
+    pub(crate) async fn open_project_file(
         cx: &mut TestAppContext,
         project: &Entity<Project>,
         multi_workspace: &WindowHandle<MultiWorkspace>,
@@ -5193,7 +5228,7 @@ mod tests {
         );
     }
 
-    fn set_auto_preview_enabled(cx: &mut App, enabled: bool) {
+    pub(crate) fn set_auto_preview_enabled(cx: &mut App, enabled: bool) {
         settings::SettingsStore::update_global(cx, |store, cx| {
             store.update_user_settings(cx, |settings| {
                 settings
