@@ -34,11 +34,13 @@ Assert-TrialPath $PSScriptRoot
 $program = Join-Path $PSScriptRoot 'portable\ZedMath.exe'
 $profile = "$root\profiles\$ProfileName"
 $project = "$root\tests\$ProfileName"
-$homePath = "$profile\home"
+# R2025b resolves its Service Host below USERPROFILE, even when LOCALAPPDATA differs.
+$homePath = "$root\profiles\home"
 $logs = "$root\logs\$ProfileName"
 $tempPath = "$root\temp\$ProfileName"
 $cache = "$root\cache\$ProfileName"
-foreach ($item in @($program,$profile,$project,$homePath,$logs,$tempPath,$cache,"$PSScriptRoot\SHA256SUMS.txt")) {
+foreach ($item in @($program,$profile,$project,$homePath,$logs,$tempPath,$cache,
+    "$homePath\AppData\Local\MathWorks\ServiceHost","$PSScriptRoot\SHA256SUMS.txt")) {
     Assert-TrialPath $item
 }
 $verified = @{}

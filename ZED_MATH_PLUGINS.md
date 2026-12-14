@@ -14,6 +14,8 @@
 
 脚本核对 `SHA256SUMS.txt`，在 `H:\temp\Zed-test\profiles\try-zed-math-135` 装入两份独立插件，用同目录下的便携版启动 Zed Math，并将 `--user-data-dir` 指向试用配置。示例位于 `H:\temp\Zed-test\tests\try-zed-math-135`。重复运行会保留你改过的示例和设置。下次可省略 `-AuthorizeService`。想从头试时，另加 `-ProfileName try-second`。试用不注册文件关联。
 
+**保留运行目录。** 试用配置共用 `H:\temp\Zed-test\profiles\home` 中已验证的 MathWorks Service Host。请保留这个目录以及 `tools\pwsh`。Zed 的项目、设置、插件授权、WebView2 数据和受管会话的 MATLAB 首选项仍分别隔离。普通终端的用户主目录也在 H 盘试用环境内。
+
 **首次连接需要等待。** 打开 `start_values.m` 后，编辑器保留焦点，下方出现 MATLAB 终端。第一次连接可能要一分多钟。见到 `>>` 再输入命令。还没运行用户代码时，工作区不会自动弹出。
 
 | 在示例项目里操作 | 预期结果 |
