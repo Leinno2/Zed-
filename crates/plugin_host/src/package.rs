@@ -185,7 +185,10 @@ impl Package {
     }
 
     pub fn page(&self, id: &str) -> Result<Page> {
-        self.pages.get(id).cloned().context("视图入口未加载")
+        self.pages
+            .get(id)
+            .context("视图入口未加载")?
+            .for_instance(uuid::Uuid::new_v4().as_u128())
     }
 
     pub fn icon(&self, view: &View) -> Result<&str> {

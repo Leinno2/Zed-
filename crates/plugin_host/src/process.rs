@@ -14,6 +14,7 @@ pub(super) async fn run(
     generation: u64,
     commands: Receiver<Value>,
     events: Sender<Value>,
+    executor: gpui::BackgroundExecutor,
 ) -> Result<()> {
     use std::time::Duration;
     let snapshot = package.stage(&directory, &crate::package::grants())?;
@@ -42,6 +43,7 @@ pub(super) async fn run(
     );
     let mut writer = child.stdin.take().context("后台缺少输入通道")?;
     let mut reader = BufReader::new(child.stdout.take().context("后台缺少输出通道")?);
+    let writer_executor = executor.clone();
     let write = async move {
         while let Ok(mut command) = commands.recv().await {
             command["api"] = Value::from(1);
@@ -52,7 +54,7 @@ pub(super) async fn run(
             writer.write_all(&bytes).await?;
             writer.flush().await?;
         }
-        smol::Timer::after(Duration::from_secs(40)).await;
+        writer_executor.timer(Duration::from_secs(40)).await;
         anyhow::bail!("窗口已关闭，后台未及时退出")
     };
     let read = async move {
@@ -87,7 +89,7 @@ pub(super) async fn run(
     let status = smol::future::race(
         async { Ok::<_, anyhow::Error>(child.status().await?) },
         async {
-            smol::Timer::after(Duration::from_secs(8)).await;
+            executor.timer(Duration::from_secs(8)).await;
             anyhow::bail!("通信已关闭，后台仍未退出")
         },
     )

@@ -130,6 +130,7 @@ impl Instance {
             generation,
             input,
             events,
+            cx.background_executor().clone(),
         ));
         let instance = cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |instance, cx| {
@@ -380,9 +381,7 @@ impl Instance {
             self.generation
         );
         cx.defer(move |cx| {
-            if (!normal || next.is_none())
-                && let Some(owner) = owner.upgrade()
-            {
+            if !normal && let Some(owner) = owner.upgrade() {
                 owner.update(cx, |host, _| {
                     host.suppressed.insert(id.clone());
                 });

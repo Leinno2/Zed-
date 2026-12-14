@@ -397,6 +397,19 @@ impl Surface for WebView {
         Ok(generation)
     }
 
+    fn unmount(&self) -> Result<()> {
+        // The old GPUI frame can retain a controller until its next draw.
+        let controller = &self.0;
+        let next = controller
+            .generation
+            .get()
+            .checked_add(1)
+            .context("视图代次已用尽")?;
+        controller.generation.set(next);
+        controller.rect.set(None);
+        controller.show(false)
+    }
+
     fn place(
         &self,
         generation: u64,

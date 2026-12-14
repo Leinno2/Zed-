@@ -400,7 +400,6 @@ impl Host {
                     .owned(&package.id, cx)
                     .context("此项目没有已启动的会话")?;
                 if command.target == CommandTarget::Stop {
-                    self.suppressed.insert(package.id.clone());
                     instance.update(cx, |instance, _| instance.close("interrupt"))?;
                 } else {
                     instance.read(cx).send(json!({"type":"interrupt"}))?;
@@ -455,46 +454,100 @@ impl Host {
         ensure!(item.item_id() == editor.entity_id(), "无法确认活动编辑器");
         self.saving = true;
         let id = package.id.clone();
-        cx.spawn_in(window,async move |host,cx| {
-            let saved=async {
-                if on_disk && let Some(path)=original.clone() {
-                    let metadata=cx.background_spawn(async move { std::fs::metadata(path) }).await?;
-                    ensure!(metadata.is_file() && !metadata.permissions().readonly(), "磁盘文件只读或无效");
+        cx.spawn_in(window, async move |host, cx| {
+            let saved = async {
+                if on_disk && let Some(path) = original.clone() {
+                    let metadata = cx
+                        .background_spawn(async move { std::fs::metadata(path) })
+                        .await?;
+                    ensure!(
+                        metadata.is_file() && !metadata.permissions().readonly(),
+                        "磁盘文件只读或无效"
+                    );
                 }
-                let unchanged=cx.update(|_,cx| document(&workspace,cx).is_some_and(|(active,current)| {
-                    active==editor && current==buffer && buffer.read(cx).version()==version
-                        && !buffer.read(cx).has_conflict()
-                }))?;
-                ensure!(unchanged,"活动文件或内容已改变");
-                Pane::save_item(project,pane,item.as_ref(),SaveIntent::Save,cx).await
-            }.await;
-            host.update_in(cx,|host,window,cx| {
-                host.saving=false;
-                let submit=||->Result<()> {
-                    ensure!(saved.context("保存失败，未执行")?,"已取消保存，未执行");
-                    let (active,current)=document(&workspace,cx).context("保存期间活动文件已关闭")?;
-                    ensure!(editor==active && buffer==current,"保存期间已切换文件，未执行");
-                    let path=trusted(&workspace,&buffer,cx)?;
-                    ensure!(original.as_ref().is_none_or(|original|original==&path),"文件已改名，未执行");
-                    ensure!(!buffer.read(cx).is_dirty() && !buffer.read(cx).has_conflict()
-                        && !editor.read(cx).read_only(cx),"保存尚未确认，未执行");
-                    let text=buffer.read(cx).text();
-                    let range=selection(&editor,&buffer,cx);
+                let unchanged = cx.update(|_, cx| {
+                    document(&workspace, cx).is_some_and(|(active, current)| {
+                        active == editor
+                            && current == buffer
+                            && buffer.read(cx).version() == version
+                            && !buffer.read(cx).has_conflict()
+                            && !buffer.read(cx).read_only()
+                            && !editor.read(cx).read_only(cx)
+                    })
+                })?;
+                ensure!(unchanged, "活动文件或内容已改变");
+                Pane::save_item(project, pane, item.as_ref(), SaveIntent::Save, cx).await
+            }
+            .await;
+            host.update_in(cx, |host, window, cx| {
+                host.saving = false;
+                let submit = || -> Result<()> {
+                    ensure!(saved.context("保存失败，未执行")?, "已取消保存，未执行");
+                    let (active, current) =
+                        document(&workspace, cx).context("保存期间活动文件已关闭")?;
+                    ensure!(
+                        editor == active && buffer == current,
+                        "保存期间已切换文件，未执行"
+                    );
+                    let path = trusted(&workspace, &buffer, cx)?;
+                    ensure!(
+                        original.as_ref().is_none_or(|original| original == &path),
+                        "文件已改名，未执行"
+                    );
+                    let source = buffer.read(cx);
+                    ensure!(
+                        !source.is_dirty()
+                            && !source.has_conflict()
+                            && !source.read_only()
+                            && !editor.read(cx).read_only(cx),
+                        "保存尚未确认，未执行"
+                    );
+                    let text = source.text();
                     // A formatter may append a final newline without changing any selected bytes.
-                    ensure!(range==selection_before && ((text==before && version==buffer.read(cx).version())
-                        || text.strip_suffix('\n')==Some(&before)), "保存时内容或选区已改变，请核对后再次运行");
-                    let data=json!({"command":command,"path":path,"text":text,"start":range.start,"end":range.end,
-                        "cursor":range.cursor,"selections":range.count});
-                    ensure!(serde_json::to_vec(&data)?.len() < 8 * 1024 * 1024 - 256, "保存内容编码后超过传输上限，未执行");
-                    host.active_file=Some((editor.entity_id(),path.clone()));
-                    let submission=Submission{editor:editor.downgrade(),buffer:buffer.downgrade(),selection:range,data};
-                    host.resume(Launch{host:cx.weak_entity(),package,path,focus:false,document:Some(submission),explicit:true},window,cx)
+                    let unchanged = text == before && version == source.version();
+                    let final_newline = text.strip_suffix('\n') == Some(&before);
+                    let range = selection(&editor, &buffer, cx);
+                    ensure!(
+                        range == selection_before && (unchanged || final_newline),
+                        "保存时内容或选区已改变，请核对后再次运行"
+                    );
+                    let data = json!({
+                        "command": command, "path": path, "text": text,
+                        "start": range.start, "end": range.end,
+                        "cursor": range.cursor, "selections": range.count,
+                    });
+                    ensure!(
+                        serde_json::to_vec(&data)?.len() < 8 * 1024 * 1024 - 256,
+                        "保存内容编码后超过传输上限，未执行"
+                    );
+                    host.active_file = Some((editor.entity_id(), path.clone()));
+                    let submission = Submission {
+                        editor: editor.downgrade(),
+                        buffer: buffer.downgrade(),
+                        selection: range,
+                        data,
+                    };
+                    host.resume(
+                        Launch {
+                            host: cx.weak_entity(),
+                            package,
+                            path,
+                            focus: false,
+                            document: Some(submission),
+                            explicit: true,
+                        },
+                        window,
+                        cx,
+                    )
                 };
-                if let Err(error)=submit(){host.command_error(&id,error,cx);}
-                host.schedule_activation(window,cx);
+                if let Err(error) = submit() {
+                    host.command_error(&id, error, cx);
+                }
+                host.schedule_activation(window, cx);
             })?;
             anyhow::Ok(())
-        }).detach_and_log_err(cx);
+        })
+        .detach_and_log_err(cx);
         Ok(())
     }
 }

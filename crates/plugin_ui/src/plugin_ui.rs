@@ -93,6 +93,21 @@ impl Page {
         Ok(Self { origin, uri, files })
     }
 
+    pub fn for_instance(&self, instance: u128) -> Result<Self> {
+        // WebView2 shares persistent storage between controllers with the same origin.
+        let entry = self
+            .uri
+            .strip_prefix(&self.origin)
+            .context("插件资源来源不匹配")?;
+        let origin = format!("https://view-{instance:032x}.invalid/");
+        let uri = format!("{origin}{entry}");
+        Ok(Self {
+            origin,
+            uri,
+            files: self.files.clone(),
+        })
+    }
+
     fn resource(&self, uri: &str) -> Option<(&[u8], &'static str)> {
         let path = uri.strip_prefix(&self.origin)?;
         Some((self.files.get(path)?.as_slice(), content_type(path)?))
@@ -116,6 +131,7 @@ pub trait Surface {
     #[cfg(feature = "probe")]
     fn probe(&self) -> WebView;
     fn mount(&self, window: &Window) -> Result<u64>;
+    fn unmount(&self) -> Result<()>;
     fn place(
         &self,
         generation: u64,
@@ -155,6 +171,11 @@ mod tests {
         ] {
             assert!(page.resource(uri).is_none());
         }
+        let first = page.for_instance(1)?;
+        let other = page.for_instance(2)?;
+        assert!(first.resource(&first.uri).is_some());
+        assert!(first.resource(&other.uri).is_none());
+        assert!(first.resource(&page.uri).is_none());
         assert!(Page::new("x/../", "ui/index.html", files).is_err());
         assert!(Message::parse(r#"{"api":1,"type":"ready"}"#).is_ok());
         for raw in [

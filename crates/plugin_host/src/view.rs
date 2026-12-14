@@ -163,13 +163,19 @@ impl Widget {
         }
     }
 
+    fn discard_browser(&mut self) {
+        if let Some(browser) = self.browser.take() {
+            browser.unmount().log_err();
+        }
+    }
+
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.epoch += 1;
         self.open = false;
         self.moving = false;
         self.ready = false;
         self.loading = false;
-        self.browser.take();
+        self.discard_browser();
         self.error.take();
         self.pending.take();
         self.queue.clear();
@@ -181,7 +187,7 @@ impl Widget {
     pub fn fail(&mut self, error: impl ToString, cx: &mut Context<Self>) {
         self.epoch += 1;
         self.error = Some(error.to_string());
-        self.browser.take();
+        self.discard_browser();
         self.pending.take();
         self.ready = false;
         self.loading = false;
