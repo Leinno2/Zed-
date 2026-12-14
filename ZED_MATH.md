@@ -1,5 +1,7 @@
 # Zed Math · Windows x64
 
+1.35.0 的独立试用、插件安装、MATLAB 操作与回退步骤见 [本机插件指南](ZED_MATH_PLUGINS.md)。
+
 这是基于 Zed 的独立 Windows 构建。用开始菜单中的 **Zed Math** 打开 Markdown 文件，按 `Ctrl+Shift+V` 打开预览。想在编辑时对照预览，先按 `Ctrl+K`，松开后再按 `V`。自定义快捷键时可在命令面板中查找 `markdown: open preview`。
 
 ## 试用公式

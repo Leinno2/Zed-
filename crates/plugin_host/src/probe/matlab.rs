@@ -100,6 +100,21 @@ fn input(terminal: &Entity<Terminal>, line: &str, cx: &mut AsyncApp) {
     });
 }
 
+async fn shortcut(
+    home: AnyWindowHandle,
+    instance: &Entity<Instance>,
+    keys: &'static str,
+    version: u64,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let keystroke = gpui::Keystroke::parse(keys)?;
+    let handled = home.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))?;
+    ensure!(handled, "trial binding was not dispatched {keys}");
+    ready(instance, version, 150, cx).await?;
+    record(format!("PASS trial key {keys} snapshot {version}"));
+    Ok(())
+}
+
 async fn execute(
     host: &Entity<Host>,
     instance: &Entity<Instance>,
@@ -160,7 +175,7 @@ pub(super) async fn run_test(
         language.as_deref() == Some("MATLAB"),
         "language not recognized"
     );
-    if case == "matlab-missing" {
+    if matches!(case, "matlab-missing" | "matlab-license") {
         for _ in 0..80 {
             if host.read_with(cx, |host, _| host.suppressed.contains(ID)) {
                 break;
@@ -176,7 +191,9 @@ pub(super) async fn run_test(
             editor.read_with(cx, |editor, cx| !editor.read_only(cx)),
             "editor disabled by failure"
         );
-        record("PASS missing MLS runtime stopped without retry, editor available");
+        record(format!(
+            "PASS {case} stopped without retry, editor available"
+        ));
         return Ok(());
     }
     let service = cx
@@ -281,11 +298,15 @@ pub(super) async fn run_test(
         )
         .await;
     }
-    if case == "matlab-safety" {
+    if case == "matlab-restart" {
+        return restart_suite(host, workspace, &editor, &service, &root, cx).await;
+    } else if case == "matlab-windows" {
+        windows_suite(workspace, &service, &client, cx).await?;
+    } else if case == "matlab-safety" {
         safety_suite(host, &editor, &service, &root, cx).await?;
     } else if case == "matlab-data" {
         data_suite(host, &editor, &service, &client, cx).await?;
-    } else if case == "matlab-crash" {
+    } else if matches!(case, "matlab-crash" | "matlab-fault") {
         input(&client, "prior=123;", cx);
         ready(&service, 1, 150, cx).await?;
         let web = visible(host, &workspace_key, right, cx).await?;
@@ -295,7 +316,15 @@ pub(super) async fn run_test(
             cx,
         )
         .await?;
-        input(&client, "exit", cx);
+        if case == "matlab-fault" {
+            input(&client, "unknownResult = input('Hold: ');", cx);
+            phase(&service, "INPUT", cx).await?;
+            service.read_with(cx, |instance, _| {
+                instance.send(json!({"type":"failure-probe"}))
+            })?;
+        } else {
+            input(&client, "exit", cx);
+        }
         for _ in 0..560 {
             if cx.update(|cx| Instance::find(home, ID, cx)).is_none() {
                 break;
@@ -326,7 +355,7 @@ pub(super) async fn run_test(
             std::fs::read_to_string(root.join("start_values.m"))?.contains("x = 0;"),
             "fixture not dirty"
         );
-        execute(host, &service, "run-script", 1, cx).await?;
+        shortcut(home, &service, "ctrl-alt-r", 1, cx).await?;
         ensure!(
             std::fs::read_to_string(root.join("start_values.m"))?.contains("x = 1:5;"),
             "disk not saved"
@@ -354,7 +383,7 @@ pub(super) async fn run_test(
                 });
             })
         })?;
-        execute(host, &service, "run-selection", 2, cx).await?;
+        shortcut(home, &service, "ctrl-alt-s", 2, cx).await?;
         home.update(cx, |_, window, cx| {
             steps.update(cx, |editor, cx| {
                 editor.change_selections(SelectionEffects::no_scroll(), window, cx, |selections| {
@@ -362,7 +391,13 @@ pub(super) async fn run_test(
                 });
             })
         })?;
-        execute(host, &service, "run-section", 3, cx).await?;
+        shortcut(home, &service, "ctrl-alt-e", 3, cx).await?;
+        shortcut(home, &service, "ctrl-alt-t", 3, cx).await?;
+        pause(cx, 450).await;
+        ensure!(
+            terminal(&service, cx).await? == client,
+            "shortcut duplicated terminal"
+        );
         input(&client, "m", cx);
         ready(&service, 4, 140, cx).await?;
         condition(&web,"items.some(v=>v.name==='m' && v.value==='11') && items.some(v=>v.name==='y' && v.value==='[1, 4, 9, 16, 25]')",cx).await?;
@@ -411,8 +446,66 @@ pub(super) async fn run_test(
         input(&client, "signal(end,2)=12345;", cx);
         ready(&service, 6, 160, cx).await?;
         condition(&viewer, "element('r47999c1')?.title==='12345'", cx).await?;
+        let reopened = home
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.open_abs_path(root.join("steps.m"), Default::default(), window, cx)
+                })
+            })?
+            .await?
+            .downcast::<Editor>()
+            .context("steps not reopened")?;
+        let line = "signal(end,2) = 12346;";
+        let steps_text = format!(
+            "%% first\n{line}\n%% second\nsignal(end,2) = 12347;\n%% third\nsignal(end,2) = 12348;\n"
+        );
+        home.update(cx, |_, window, cx| {
+            reopened.update(cx, |editor, cx| editor.set_text(steps_text, window, cx))
+        })?;
+        execute(host, &service, "run-script", 7, cx).await?;
+        condition(&viewer, "element('r47999c1')?.title==='12348'", cx).await?;
+        for (row, end, command, snapshot, expected) in [
+            (1, u32::try_from(line.len())?, "run-selection", 8, "12346"),
+            (2, 0, "run-section", 9, "12347"),
+        ] {
+            home.update(cx, |_, window, cx| {
+                reopened.update(cx, |editor, cx| {
+                    editor.change_selections(
+                        SelectionEffects::no_scroll(),
+                        window,
+                        cx,
+                        |selections| {
+                            selections.select_ranges([Point::new(row, 0)..Point::new(row, end)])
+                        },
+                    );
+                })
+            })?;
+            execute(host, &service, command, snapshot, cx).await?;
+            condition(
+                &viewer,
+                &format!(
+                    "element('r47999c1')?.title==='{expected}' && capture().selected?.row===47999"
+                ),
+                cx,
+            )
+            .await?;
+        }
+        input(
+            &client,
+            "assert(signal(end,2)==12347); fprintf('CHECK_%d\\n',signal(end,2));",
+            cx,
+        );
+        ready(&service, 10, 160, cx).await?;
+        pause(cx, 220).await;
+        ensure!(
+            contents(&client, cx).contains("CHECK_12347"),
+            "matrix disagrees with terminal"
+        );
+        record(
+            "PASS all four paths refreshed the detached page and kept selection, MATLAB confirmed 12347",
+        );
         input(&client, "signal=signal(1:100,:);", cx);
-        ready(&service, 7, 160, cx).await?;
+        ready(&service, 11, 160, cx).await?;
         condition(
             &viewer,
             "page?.size[0]===100 && !!element('r99c1') && !element('r47999c1')",
@@ -420,13 +513,13 @@ pub(super) async fn run_test(
         )
         .await?;
         input(&client, "clear signal", cx);
-        ready(&service, 8, 160, cx).await?;
+        ready(&service, 12, 160, cx).await?;
         condition(&viewer, "!variable && !element('r99c1') && !selected", cx).await?;
         record("PASS detached viewer, same-size refresh, resize and clear");
         intent(host, &viewer_key, Intent::Close, cx)?;
         intent(host, &workspace_key, Intent::Close, cx)?;
         input(&client, "disp(m);", cx);
-        ready(&service, 9, 160, cx).await?;
+        ready(&service, 13, 160, cx).await?;
         pause(cx, 400).await;
         ensure!(
             host.read_with(cx, |host, _| host
@@ -451,6 +544,177 @@ pub(super) async fn run_test(
     record("PASS managed session stopped");
     Ok(())
 }
+async fn next_service(home: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Entity<Instance>> {
+    for _ in 0..120 {
+        if let Some(instance) = cx.update(|cx| Instance::find(home, ID, cx)) {
+            return Ok(instance);
+        }
+        pause(cx, 100).await;
+    }
+    bail!("no activation on opening file")
+}
+
+async fn restart_suite(
+    host: &Entity<Host>,
+    workspace: &Entity<Workspace>,
+    original: &Entity<Editor>,
+    service: &Entity<Instance>,
+    root: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let home = host.read_with(cx, |host, _| host.home);
+    let session = service.read_with(cx, |instance, _| instance.status["session"].clone());
+    command(host, "stop", cx)?;
+    phase(service, "CLOSED", cx).await?;
+    pause(cx, 1300).await;
+    ensure!(
+        cx.update(|cx| Instance::find(home, ID, cx)).is_none(),
+        "stop restarted service"
+    );
+    home.update(cx, |_, window, cx| {
+        let pane = workspace.read(cx).active_pane().clone();
+        pane.update(cx, |pane, cx| {
+            pane.remove_item(original.entity_id(), false, true, window, cx)
+        });
+    })?;
+    pause(cx, 450).await;
+    home.update(cx, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_abs_path(root.join("start_values.m"), Default::default(), window, cx)
+        })
+    })?
+    .await?;
+    let reopened = next_service(home, cx).await?;
+    let client = terminal(&reopened, cx).await?;
+    let status = ready(&reopened, 0, 1750, cx).await?;
+    ensure!(
+        status["session"] != session && status["first"] == true,
+        "stale session"
+    );
+    input(&client, "start_values", cx);
+    ready(&reopened, 1, 150, cx).await?;
+    let web = visible(
+        host,
+        &view_key(ID, "workspace"),
+        Layout {
+            placement: Placement::Sidebar,
+            side: Side::Right,
+        },
+        cx,
+    )
+    .await?;
+    condition(&web, "items.some(v=>v.name==='x' && v.value==='0')", cx).await?;
+    command(host, "stop", cx)?;
+    phase(&reopened, "CLOSED", cx).await?;
+    record(
+        "PASS stop stayed stopped, reopening file started fresh, first terminal command opened the workspace",
+    );
+    Ok(())
+}
+
+async fn windows_suite(
+    workspace: &Entity<Workspace>,
+    primary: &Entity<Instance>,
+    client: &Entity<Terminal>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let state = workspace.read_with(cx, |workspace, _| workspace.app_state().clone());
+    let folder = PathBuf::from(std::env::var("ZED_MATH_PROBE_ROOT")? + "-other");
+    let project = cx.update(|cx| {
+        project::Project::local(
+            state.client.clone(),
+            state.managed_resources.clone(),
+            state.user_store.clone(),
+            state.languages.clone(),
+            state.fs.clone(),
+            None,
+            Default::default(),
+            cx,
+        )
+    });
+    project
+        .update(cx, |project, cx| {
+            project.create_worktree(folder.clone(), true, cx)
+        })
+        .await?;
+    let other = cx
+        .update(|cx| {
+            let mut options = (state.build_window_options)(None, cx);
+            options.show = false;
+            options.focus = false;
+            cx.open_window(options, move |window, cx| {
+                let workspace = cx.new(|cx| Workspace::new(None, project, state, window, cx));
+                cx.new(|cx| workspace::MultiWorkspace::new(workspace, window, cx))
+            })
+        })
+        .await?;
+    other
+        .update(cx, |multi, window, cx| {
+            multi.workspace().update(cx, |workspace, cx| {
+                workspace.open_abs_path(
+                    folder.join("start_values.m"),
+                    Default::default(),
+                    window,
+                    cx,
+                )
+            })
+        })?
+        .await?;
+    let handle = other.into();
+    let secondary = next_service(handle, cx).await?;
+    let other_client = terminal(&secondary, cx).await?;
+    let first = primary.read_with(cx, |instance, _| instance.status.clone());
+    input(client, "markerA=101; answer=input('Window A: ','s');", cx);
+    phase(primary, "INPUT", cx).await?;
+    let second = ready(&secondary, 0, 1750, cx).await?;
+    ensure!(
+        first["pid"] != second["pid"]
+            && first["session"] != second["session"]
+            && second["folder"] == json!(folder),
+        "sessions shared"
+    );
+    input(
+        &other_client,
+        "markerB=202; assert(~exist('markerA','var')); answer=input('Window B: ','s');",
+        cx,
+    );
+    phase(&secondary, "INPUT", cx).await?;
+    record(format!(
+        "PASS separate Zed windows and MATLAB processes {} {}",
+        first["pid"], second["pid"]
+    ));
+    other.update(cx, |_, window, _| window.remove_window())?;
+    for _ in 0..520 {
+        if cx.update(|cx| Instance::find(handle, ID, cx)).is_none() {
+            break;
+        }
+        pause(cx, 100).await;
+    }
+    ensure!(
+        secondary.read_with(cx, |service, _| service.status["phase"] == "CLOSED"),
+        "window B did not shut down"
+    );
+    ensure!(
+        primary.read_with(cx, |service, _| service.status["phase"] == "INPUT"),
+        "window A interrupted"
+    );
+    input(client, "done", cx);
+    ready(primary, 1, 150, cx).await?;
+    input(
+        client,
+        "assert(strcmp(answer,'done') && markerA==101 && ~exist('markerB','var')); disp(markerA+980);",
+        cx,
+    );
+    let final_state = ready(primary, 2, 150, cx).await?;
+    pause(cx, 250).await;
+    ensure!(
+        contents(client, cx).contains("1081") && final_state["pid"] == first["pid"],
+        "window A session not preserved"
+    );
+    record("PASS closing busy B preserved A input and variable scope");
+    Ok(())
+}
+
 async fn phase(service: &Entity<Instance>, expected: &str, cx: &AsyncApp) -> Result<()> {
     for _ in 0..140 {
         if service.read_with(cx, |service, _| service.status["phase"] == expected) {
@@ -693,6 +957,58 @@ async fn transfer_suite(
         .update(cx, |_, window, _| window.root::<MultiWorkspace>().flatten())?
         .context("multi-workspace unavailable")?;
     let old = service.read_with(cx, |service, _| service.status.clone());
+    let detached = if refusal {
+        None
+    } else {
+        input(client, "scopeA=[101 102];", cx);
+        ready(service, 1, 160, cx).await?;
+        let web = visible(
+            host,
+            &view_key(ID, "workspace"),
+            Layout {
+                placement: Placement::Sidebar,
+                side: Side::Right,
+            },
+            cx,
+        )
+        .await?;
+        condition(
+            &web,
+            "!!document.querySelector('tr[data-name=scopeA] button')",
+            cx,
+        )
+        .await?;
+        evaluate(
+            &web,
+            "document.querySelector('tr[data-name=scopeA] button').click();true",
+        )
+        .await?;
+        let key = view_key(ID, "viewer");
+        let viewer = visible(
+            host,
+            &key,
+            Layout {
+                placement: Placement::Tab,
+                side: Side::Left,
+            },
+            cx,
+        )
+        .await?;
+        condition(&viewer, "element('r0c0')?.title==='101'", cx).await?;
+        intent(host, &key, Intent::Move(Placement::Window, None), cx)?;
+        let viewer = visible(
+            host,
+            &key,
+            Layout {
+                placement: Placement::Window,
+                side: Side::Left,
+            },
+            cx,
+        )
+        .await?;
+        condition(&viewer, "element('r0c1')?.title==='102'", cx).await?;
+        Some(viewer)
+    };
     input(client, "markerA=101; answer=input('Project A: ','s');", cx);
     phase(service, "INPUT", cx).await?;
     let other = home
@@ -857,6 +1173,15 @@ async fn transfer_suite(
     )
     .await?;
     record("PASS B independent workspace values");
+    let detached = detached.context("no A viewer at handover")?;
+    condition(
+        &detached,
+        "status.phase==='CLOSED' && !variable && !page && !selected && !element('r0c0')",
+        cx,
+    )
+    .await?;
+    ensure!(evaluate(&detached, "!document.body.innerText.includes('markerB') && !document.body.innerText.includes('202')").await? == true, "B data reached A viewer");
+    record("PASS detached A viewer cleared, did not subscribe to B");
     home.update(cx, |_, window, cx| {
         multi.update(cx, |multi, cx| {
             multi.activate(workspace.clone(), None, window, cx)

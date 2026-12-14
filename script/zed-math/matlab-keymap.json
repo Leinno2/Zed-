@@ -1,0 +1,11 @@
+[
+  {
+    "context": "Editor && extension == m",
+    "bindings": {
+      "ctrl-alt-r": ["plugin::RunCommand", {"plugin":"matlab-math","command":"run-script"}],
+      "ctrl-alt-s": ["plugin::RunCommand", {"plugin":"matlab-math","command":"run-selection"}],
+      "ctrl-alt-e": ["plugin::RunCommand", {"plugin":"matlab-math","command":"run-section"}],
+      "ctrl-alt-t": ["plugin::RunCommand", {"plugin":"matlab-math","command":"terminal"}]
+    }
+  }
+]

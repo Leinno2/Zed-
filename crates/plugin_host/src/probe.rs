@@ -15,9 +15,13 @@ impl Global for ProbeHosts {}
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn hidden() -> bool {
-    cfg!(debug_assertions)
-        && paths::uses_custom_data_dir()
-        && std::env::var_os("ZED_MATH_ISOLATED_TEST").is_some()
+    paths::uses_custom_data_dir()
+        && std::env::var("ZED_MATH_ISOLATED_TEST").as_deref() == Ok("1")
+        && paths::data_dir().parent() == Some(std::path::Path::new(r"H:\temp\Zed-test\profiles"))
+        && paths::data_dir()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("probe-"))
 }
 
 fn record(line: impl AsRef<str>) {
@@ -31,7 +35,7 @@ fn record(line: impl AsRef<str>) {
 }
 
 pub(super) fn start(host: WeakEntity<Host>, cx: &mut App) {
-    if !cfg!(debug_assertions) || !paths::uses_custom_data_dir() {
+    if !hidden() {
         return;
     }
     let Ok(case) = std::env::var("ZED_MATH_PROBE") else {
@@ -44,7 +48,10 @@ pub(super) fn start(host: WeakEntity<Host>, cx: &mut App) {
     record(format!("started {case}"));
     let timeout = if case.starts_with("canvas") {
         60000
-    } else if case == "matlab-transfer" {
+    } else if matches!(
+        case.as_str(),
+        "matlab-transfer" | "matlab-windows" | "matlab-restart"
+    ) {
         650000
     } else {
         330000
@@ -268,6 +275,19 @@ async fn run(host: WeakEntity<Host>, case: &str, cx: &mut AsyncApp) -> Result<()
         cx,
     )?;
     let view = visible(&host, &canvas, right, cx).await?;
+    let view_origin = evaluate(&view, "location.origin").await?;
+    let toolbar_origin = evaluate(&toolbar, "location.origin").await?;
+    evaluate(
+        &toolbar,
+        "localStorage.setItem('scope-test','toolbar'); true",
+    )
+    .await?;
+    ensure!(
+        evaluate(&view, "localStorage.getItem('scope-test')===null").await? == true
+            && view_origin != toolbar_origin,
+        "different views share browser storage"
+    );
+    record("PASS separate browser origins and storage");
     ensure!(toolbar.geometry()?.0, "toolbar hidden");
     let dock_keys = workspace.read_with(cx, |workspace, cx| {
         [workspace.left_dock(), workspace.right_dock()].map(|dock| {
@@ -311,6 +331,10 @@ async fn run(host: WeakEntity<Host>, case: &str, cx: &mut AsyncApp) -> Result<()
         intent(&host, &canvas, Intent::Move(layout.placement, None), cx)?;
         let current = visible(&host, &canvas, layout, cx).await?;
         pause(cx, 160).await;
+        ensure!(
+            evaluate(&current, "location.origin").await? == view_origin,
+            "browser recreated on move"
+        );
         let next = evaluate(&current, "capture()").await?;
         ensure!(
             original == next,
