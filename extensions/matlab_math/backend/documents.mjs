@@ -32,6 +32,19 @@ export async function invoke(mvm, name, ...args) {
     return JSON.parse(await mvm.call(qualified, 1, args));
 }
 
+export function searchScope(folder) {
+    const { root } = path.parse(folder);
+    let directory = root;
+    for (const part of folder.slice(root.length).split(path.sep)) {
+        if (/^(?:[+@]|private$|resources$)/i.test(part)) {
+            return { directory, recursive: false };
+        }
+        directory = path.join(directory, part);
+    }
+    if (directory === root) throw new Error('请在具体的项目目录中打开文件，不能把整个磁盘加入搜索路径。');
+    return { directory, recursive: true };
+}
+
 export class Directory {
     root;
     folder;
@@ -39,12 +52,23 @@ export class Directory {
     #tracked = { owned: [], anchor: '' };
 
     async sync(mvm, file) {
-        const filename = await realpath(validatePath(file));
-        if (!(await stat(filename)).isFile()) throw new Error('活动文档已不是普通文件。');
-        if (!samePath(file, filename)) throw new Error('活动文件实际位置发生变化，请通过真实路径重新打开。');
+        let filename;
+        try {
+            filename = await realpath(validatePath(file));
+            if (!(await stat(filename)).isFile()) throw new Error('活动文档已不是普通文件。');
+            if (!samePath(file, filename)) throw new Error('活动文件实际位置发生变化，请通过真实路径重新打开。');
+        } catch (error) {
+            const reason = error.code === 'ENOENT' ? '活动文件已移动或删除。' :
+                ['EPERM', 'EACCES'].includes(error.code) ? '无权访问活动文件。' : error.message;
+            const actual = await mvm.call('pwd', 1);
+            throw new Error(reason + ' MATLAB 当前目录为 ' + actual + '。请重新打开有效的本地文件。');
+        }
         const target = path.dirname(filename);
         const root = this.root && contains(this.root, target) ? this.root : target;
-        const state = await invoke(mvm, 'synchronize', target, root, JSON.stringify(this.#tracked));
+        const scope = searchScope(root);
+        const state = await invoke(mvm, 'synchronize', target, scope.directory, JSON.stringify({
+            ...this.#tracked, recursive: scope.recursive,
+        }));
         if (!samePath(state.folder, target)) throw new Error('无法确认 MATLAB 当前目录，已停止执行。');
         this.#tracked = state;
         this.root = root;

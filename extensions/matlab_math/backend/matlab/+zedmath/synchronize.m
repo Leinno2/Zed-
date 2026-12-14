@@ -20,7 +20,12 @@ try
             end
         end
     end
-    desired = folders(genpath(root));
+    if ~isfield(previous,'recursive') || previous.recursive
+        desired = folders(genpath(root));
+    else
+        % MATLAB resolves package, private and class members via the parent.
+        desired = {root};
+    end
     assert(any(strcmpi(desired,root)), 'ZedMath:EmptyRoot','无法递归读取搜索目录。');
     remove = owned(~ismember(lower(string(owned)),lower(string(desired))));
     if ~isempty(remove)

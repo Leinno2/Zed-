@@ -6,7 +6,8 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Controller } from '../backend/controller.mjs';
-import { contains, prepare, samePath, validatePath, verifySaved } from '../backend/documents.mjs';
+import { contains, prepare, samePath, searchScope, validatePath, verifySaved } from '../backend/documents.mjs';
+import { Session } from '../backend/session.mjs';
 import { Mvm } from '../backend/mvm.mjs';
 import { connect, listen, receive, send } from '../backend/terminal.mjs';
 
@@ -25,6 +26,18 @@ test('match directory boundaries and reject unsupported paths', () => {
         first + '\\sample.m:other.m', '\\\\share\\project\\sample.m', '']) {
         assert.throws(() => validatePath(file));
     }
+});
+
+test('enter special folders via their parent without scanning siblings', () => {
+    for (const name of ['private', '+mathpkg', '@Example', 'resources', 'PRIVATE']) {
+        const directory = path.join(project, name, 'nested');
+        assert.deepEqual(searchScope(directory), { directory: project, recursive: false });
+    }
+    for (const name of ['libraries', 'private2', 'resources-new']) {
+        const directory = path.join(project, name);
+        assert.deepEqual(searchScope(directory), { directory, recursive: true });
+    }
+    assert.throws(() => searchScope(path.parse(project).root));
 });
 
 test('use saved UTF-8 bytes for selection, reject a changed file', async () => {
@@ -117,4 +130,54 @@ test('refuse takeover and duplicate submissions while a computation is busy', as
     session.executing = false;
     await controller.stop('idle');
     assert.equal(stops, 1);
+});
+
+test('join connection and genuine idle after a late getpid or read response', { timeout: 3000 }, async () => {
+    const mvm = new EventEmitter();
+    const prompt = idle => mvm.emit('notification', 'mvmPromptChange', { state: 'READY', isIdle: idle });
+    mvm.initialize = async () => {
+        prompt(true);
+        mvm.emit('notification', 'mvmStateChange', { state: 'connected' });
+    };
+    mvm.call = async () => {
+        prompt(false);
+        return 101;
+    };
+    const session = new Session({}, mvm);
+    const opening = session.start();
+    await delay(15);
+    assert.equal(session.pid, 101);
+    assert.equal(session.status.phase, 'STARTING');
+    assert.equal(session.idle, false);
+    prompt(true);
+    await opening;
+    assert.equal(session.idle, true);
+    const reading = session.maintenance(async () => {
+        prompt(false);
+        return 'value';
+    });
+    await delay(15);
+    assert.equal(session.idle, false);
+    prompt(true);
+    assert.equal(await reading, 'value');
+    assert.equal(session.idle, true);
+    assert.equal(session.status.first, true);
+    assert.equal(session.version, 0);
+});
+
+test('connection failure while waiting for the idle prompt cancels startup', { timeout: 3000 }, async () => {
+    const mvm = new EventEmitter();
+    mvm.initialize = async () => {
+        mvm.emit('notification', 'mvmStateChange', { state: 'connected' });
+        mvm.emit('notification', 'mvmPromptChange', { state: 'READY', isIdle: true });
+    };
+    mvm.call = async () => {
+        mvm.emit('notification', 'mvmPromptChange', { state: 'BUSY', isIdle: false });
+        setImmediate(() => mvm.emit('failure', new Error('连接中断')));
+        return 123;
+    };
+    const session = new Session({}, mvm);
+    await assert.rejects(session.start(), /连接中断/);
+    assert.equal(session.status.phase, 'OFFLINE');
+    assert.equal(session.idle, false);
 });

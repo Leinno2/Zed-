@@ -21,7 +21,8 @@ export class Session extends EventEmitter {
     #initialized = false;
     #history = [];
     #historyBytes = 0;
-    #startup;
+    #started = false;
+    #promptWaiter;
     #startupError;
     #closing;
     #interrupted = false;
@@ -30,9 +31,9 @@ export class Session extends EventEmitter {
     #settle;
     #lastOutput = 0;
 
-    constructor(options) {
+    constructor(options, mvm = new Mvm(options)) {
         super();
-        this.#mvm = new Mvm(options);
+        this.#mvm = mvm;
         this.#mvm.on('notification', (name, data) => this.#notify(name, data));
         this.#mvm.on('failure', error => this.#fail(error));
         this.#mvm.on('diagnostic', message => this.emit('diagnostic', message));
@@ -40,18 +41,35 @@ export class Session extends EventEmitter {
 
     async start() {
         if (this.#startupError) throw this.#startupError;
-        if (this.#closing || this.#startup) throw new Error('会话无法重复启动。');
-        this.#startup = Promise.withResolvers();
+        if (this.#closing || this.#started) throw new Error('会话无法重复启动。');
+        this.#started = true;
         const timer = setTimeout(() => this.#fail(new Error('未能在 150 秒内连接 MATLAB，请核查本机许可和启动日志。')), 150000);
         try {
-            await Promise.all([this.#startup.promise, this.#mvm.initialize()]);
+            await Promise.all([this.#waitForPrompt(), this.#mvm.initialize()]);
             this.pid = await this.#mvm.call('feature', 1, ['getpid']);
             if (!Number.isSafeInteger(this.pid) || this.pid <= 0) throw new Error('无法确认 MATLAB 进程。');
-            if (this.#phase !== 'READY') throw new Error('MATLAB 启动已取消或状态已改变。');
+            // fevalResponse for getpid can precede the idle prompt.
+            await this.#waitForPrompt();
             this.#initialized = true;
             this.#state();
         } finally {
             clearTimeout(timer);
+        }
+    }
+
+    async #waitForPrompt() {
+        if (this.#promptWaiter) throw new Error('仍有命令在等待 MATLAB 空闲。');
+        while (!this.#connected || this.#phase !== 'READY') {
+            if (this.#startupError) throw this.#startupError;
+            if (this.#closing || this.#phase === 'CLOSING' || this.#phase === 'CLOSED') {
+                throw new Error('会话已取消。');
+            }
+            this.#promptWaiter = Promise.withResolvers();
+            try {
+                await this.#promptWaiter.promise;
+            } finally {
+                this.#promptWaiter = undefined;
+            }
         }
     }
 
@@ -60,7 +78,7 @@ export class Session extends EventEmitter {
         clearTimeout(this.#settle);
         this.#phase = 'OFFLINE';
         this.#startupError = error;
-        this.#startup?.reject(error);
+        this.#promptWaiter?.reject(error);
         this.#dirty = false;
         this.#state();
         if (this.#initialized) this.emit('failure', error.message);
@@ -131,8 +149,10 @@ export class Session extends EventEmitter {
         if (['CLOSING', 'CLOSED', 'OFFLINE'].includes(this.#phase)) return;
         switch (name) {
             case 'mvmStateChange':
-                if (data.state === 'connected') this.#connected = true;
-                else if (this.#connected) this.#fail(new Error('计算连接已断开，未完成的结果未知。'));
+                if (data.state === 'connected') {
+                    this.#connected = true;
+                    if (this.#phase === 'READY') this.#promptWaiter?.resolve();
+                } else if (this.#connected) this.#fail(new Error('计算连接已断开，未完成的结果未知。'));
                 break;
             case 'mvmInputPrompt':
                 this.#prompt = String(Array.isArray(data) ? data[0] : data);
@@ -140,7 +160,7 @@ export class Session extends EventEmitter {
                 break;
             case 'mvmPromptChange':
                 this.#phase = data.state === 'READY' && data.isIdle !== true ? 'BUSY' : data.state;
-                if (this.#phase === 'READY' && this.#connected) this.#startup?.resolve();
+                if (this.#phase === 'READY' && this.#connected) this.#promptWaiter?.resolve();
                 this.#state();
                 break;
             case 'text':
@@ -157,7 +177,13 @@ export class Session extends EventEmitter {
         if (!this.idle) throw new Error('MATLAB 正忙。');
         this.#maintenance = true;
         try {
-            return await operation(this.#mvm);
+            const result = await operation(this.#mvm);
+            if (this.#phase !== 'READY') {
+                const timer = setTimeout(() => this.#promptWaiter?.reject(
+                    new Error('等待 MATLAB 返回空闲提示符超时，未继续提交。')), 30000);
+                try { await this.#waitForPrompt(); } finally { clearTimeout(timer); }
+            }
+            return result;
         } finally {
             this.#maintenance = false;
             this.#state();
@@ -212,7 +238,7 @@ export class Session extends EventEmitter {
 
     async #close() {
         clearTimeout(this.#settle);
-        this.#startup?.reject(new Error('已取消启动。'));
+        this.#promptWaiter?.reject(new Error('会话已取消。'));
         this.#phase = 'CLOSING';
         this.#state();
         await this.#mvm.stop();

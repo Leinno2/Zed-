@@ -136,7 +136,7 @@ export class Controller extends EventEmitter {
                         this.#problem = undefined;
                     } catch (error) {
                         this.#problem = error.message;
-                        if (active === this.#active) this.emit('failure', '目录同步失败。' + error.message);
+                        if (!this.#stopping && active === this.#active) this.emit('failure', '目录同步失败。' + error.message);
                     }
                     this.#synced = active;
                 } else if (this.#document) {
