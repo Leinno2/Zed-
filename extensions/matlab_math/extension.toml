@@ -1,0 +1,90 @@
+id = "matlab-math"
+name = "MATLAB Math"
+description = "在 Zed Math 中运行 MATLAB R2025b，查看工作区和只读数据。"
+version = "0.1.0"
+schema_version = 1
+authors = ["Leinno2"]
+
+[grammars.matlab]
+repository = "https://github.com/acristoffers/tree-sitter-matlab"
+rev = "574dde565caddf8cf44eec7df3cb89eb96053ed7"
+
+[zed_math]
+api_version = 1
+capabilities = ["views", "active_file", "save_read", "terminal", "service"]
+
+[zed_math.service]
+program = 'D:\nodejs\node.exe'
+entry = "backend/manager.mjs"
+terminal = "backend/client.mjs"
+purpose = "启动本机 R2025b，在项目内共享计算会话，管理路径并只读查询工作区。"
+language = "MATLAB"
+suffix = "m"
+exclude_line_prefixes = ["#import", "#include", "@interface", "@implementation", "@protocol", "@class", "@autoreleasepool", "int main(", "int main (", "//", "/*"]
+runtime = true
+
+[[zed_math.views]]
+id = "workspace"
+title = "MATLAB 工作区"
+icon = "assets/workspace.svg"
+entry = "ui/workspace.html"
+renderer = "webview2"
+placements = ["sidebar", "tab", "window"]
+dock_sides = ["left", "right"]
+default_placement = "sidebar"
+default_dock = "right"
+requests = ["workspace-list"]
+
+[[zed_math.views]]
+id = "viewer"
+title = "MATLAB 数据"
+icon = "assets/viewer.svg"
+entry = "ui/viewer.html"
+renderer = "webview2"
+placements = ["sidebar", "tab", "window"]
+dock_sides = ["left", "right"]
+default_placement = "tab"
+default_dock = "left"
+requests = ["variable-read"]
+
+[[zed_math.commands]]
+id = "run-script"
+label = "MATLAB · 运行脚本"
+target = "document"
+
+[[zed_math.commands]]
+id = "run-selection"
+label = "MATLAB · 运行选区"
+target = "document"
+
+[[zed_math.commands]]
+id = "run-section"
+label = "MATLAB · 运行当前节"
+target = "document"
+
+[[zed_math.commands]]
+id = "terminal"
+label = "MATLAB · 打开终端"
+target = "terminal"
+
+[[zed_math.commands]]
+id = "workspace"
+label = "MATLAB · 打开工作区"
+target = "view"
+view = "workspace"
+
+[[zed_math.commands]]
+id = "viewer"
+label = "MATLAB · 打开数据查看器"
+target = "view"
+view = "viewer"
+
+[[zed_math.commands]]
+id = "interrupt"
+label = "MATLAB · 中断计算"
+target = "interrupt"
+
+[[zed_math.commands]]
+id = "stop"
+label = "MATLAB · 结束会话"
+target = "stop"

@@ -1,0 +1,98 @@
+#Requires -Version 7.4
+[CmdletBinding(DefaultParameterSetName='Sandbox')]
+param(
+    [Parameter(Mandatory,ParameterSetName='Sandbox')]
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,94}$')][string]$ProfileName,
+    [Parameter(Mandatory,ParameterSetName='Personal')][switch]$Personal,
+    [switch]$AuthorizeService,
+    [switch]$Update,
+    [switch]$Remove
+)
+$ErrorActionPreference = 'Stop'
+$id = '@ID@'
+$archive = Join-Path $PSScriptRoot '@ZIP@'
+$archiveHash = '@ARCHIVE@'
+$permission = '@PERMISSION@'
+if ($id -notin 'matlab-math','canvas-demo' -or $archiveHash -notmatch '^[a-f0-9]{64}$') {
+    throw '请使用已生成的安装脚本。'
+}
+if ($PSCmdlet.ParameterSetName -eq 'Personal') {
+    if (!$Personal) { throw '未指定个人配置。' }
+    $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Zed Math'
+    $config = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Zed Math'
+} else {
+    $data = Join-Path 'H:\temp\Zed-test\profiles' $ProfileName
+    $config = Join-Path $data 'config'
+}
+function Assert-RegularPath([string]$Path) {
+    $item = [IO.Path]::GetFullPath($Path)
+    if ($item -ne $Path) { throw "路径无效 $Path" }
+    while ($item) {
+        if ((Test-Path -LiteralPath $item) -and ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "禁止链接或目录联接 $item"
+        }
+        $item = [IO.Path]::GetDirectoryName($item)
+    }
+}
+$installed = Join-Path $data "extensions\installed\$id"
+$grant = Join-Path $config "plugin-permissions\$id.sha256"
+$stamp = (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N')
+$backup = Join-Path $data "plugin-backups\$id-$stamp"
+$staging = Join-Path $data "plugin-install\$id-$stamp"
+$oldGrant = "$grant.$stamp.bak"
+$newGrant = "$grant.$stamp.tmp"
+foreach ($target in @($installed,$staging,$backup,$grant,$newGrant,$oldGrant)) { Assert-RegularPath $target }
+$exists = Test-Path -LiteralPath $installed
+$granted = $permission -and (Test-Path -LiteralPath $grant)
+if ($Remove -and !$exists -and !$granted) { throw '未发现此插件。' }
+if (!$Remove -and ($exists -or $granted) -and !$Update) { throw '已安装。请先结束会话并关闭 Zed Math，随后使用 -Update 保留备份并更新。' }
+if ($exists -and (Get-ChildItem -LiteralPath $installed -Recurse -Attributes ReparsePoint -Force)) {
+    throw '已安装目录包含链接，未作更改。'
+}
+if (!$Remove) {
+    if ($permission) {
+        if (!$AuthorizeService) { throw 'MATLAB Math 需要在受信任项目中运行 D:\nodejs\node.exe、配套 MATLAB Language Server 和 D:\MATLAB\R2025b，读取并保存活动文档，启动终端。核对后使用 -AuthorizeService 授权这个包。' }
+        foreach ($file in 'D:\nodejs\node.exe','D:\MATLAB\R2025b\bin\matlab.exe') {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "无法找到 $file" }
+        }
+    }
+    Assert-RegularPath $archive
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $archiveHash) { throw '插件归档摘要不符，已停止安装。' }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
+    if (!(Test-Path -LiteralPath "$staging\extension.toml" -PathType Leaf)) { throw '缺少插件清单。' }
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($installed)) | Out-Null
+    if ($permission) {
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($grant)) | Out-Null
+        [IO.File]::WriteAllText($newGrant, $permission, [Text.Encoding]::ASCII)
+    }
+}
+$previous = $false
+$movedGrant = $false
+$publishedGrant = $false
+try {
+    if ($exists) {
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backup)) | Out-Null
+        [IO.Directory]::Move($installed,$backup)
+        $previous = $true
+    }
+    if ($granted) {
+        [IO.File]::Move($grant,$oldGrant)
+        $movedGrant = $true
+    }
+    if (!$Remove) {
+        if ($permission) {
+            [IO.File]::Move($newGrant,$grant)
+            $publishedGrant = $true
+        }
+        [IO.Directory]::Move($staging,$installed)
+    }
+} catch {
+    if ($publishedGrant) { [IO.File]::Move($grant,$newGrant) }
+    if ($movedGrant) { [IO.File]::Move($oldGrant,$grant) }
+    if ($previous) { [IO.Directory]::Move($backup,$installed) }
+    throw
+}
+if ($previous) { Write-Output "插件备份 $backup" }
+if ($movedGrant) { Write-Output "原授权备份 $oldGrant" }
+if ($Remove) { Write-Output "已移出 $id，重启 Zed Math 后生效。" }
+else { Write-Output "已安装 $id 到 $installed" }

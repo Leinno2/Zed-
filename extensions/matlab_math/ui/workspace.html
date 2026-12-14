@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MATLAB 工作区</title><link rel="stylesheet" href="style.css"><script src="views.js" defer></script>
+</head><body data-view="workspace">
+<header>
+    <label class="filter"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/></svg>
+    <input type="search" id="filter" placeholder="筛选变量" autocomplete="off" spellcheck="false" aria-label="筛选本页变量"></label>
+    <span id="total"></span>
+</header>
+<main id="scroll" tabindex="0">
+    <table id="variables" aria-label="基础工作区">
+        <thead><tr><th>名称</th><th>值</th><th>尺寸</th><th>类型</th></tr></thead>
+        <tbody id="items"></tbody>
+    </table>
+</main>
+<section id="pages" hidden><button id="previous">上一页</button><span id="range"></span><button id="next">下一页</button></section>
+<div id="empty" hidden></div>
+<footer><i></i><span id="state" role="status"></span><span id="detail"></span></footer>
+</body></html>
