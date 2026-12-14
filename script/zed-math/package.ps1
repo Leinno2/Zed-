@@ -59,6 +59,8 @@ Copy-Item -LiteralPath "$build\$($record.installer)",$reports[0].FullName,"$sour
 if ((git -C $source status --porcelain) -or (git -C $source rev-parse HEAD) -cne $commit) {
     throw '打包期间源码已变化。'
 }
+$starter = [IO.File]::ReadAllText("$PSScriptRoot\Try-ZedMath.cmd").ReplaceLineEndings([Environment]::NewLine)
+[IO.File]::WriteAllText("$destination\Try-ZedMath.cmd", $starter, [Text.Encoding]::ASCII)
 $hashes = Get-ChildItem -LiteralPath $destination -File -Recurse | Sort-Object FullName | ForEach-Object {
     $relative = [IO.Path]::GetRelativePath($destination, $_.FullName).Replace('\','/')
     (Get-FileHash -LiteralPath $_.FullName).Hash + '  ' + $relative

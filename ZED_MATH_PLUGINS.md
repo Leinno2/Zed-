@@ -4,13 +4,15 @@
 
 ## 先在独立配置试用
 
-在交付目录打开 PowerShell，确认要允许运行配套的本地 MATLAB 后台后执行下面的命令。
+**双击交付目录里的 `Try-ZedMath.cmd`。** 第一次启动会显示后台权限和试用配置路径。读完后输入 Y 并回车确认，直接回车会取消。随后在 Zed Math 中确认信任新建的示例项目。这个入口只使用试用配置，不安装程序，也不修改系统 PATH。
+
+本机便携版 PowerShell 7.6.9 位于 `H:\temp\Zed-test\tools\pwsh`。如果要从命令行启动，在交付目录打开 Windows PowerShell，确认要允许运行配套的本地 MATLAB 后台后执行下面的命令。
 
 ```powershell
-pwsh -NoProfile -File .\Try-ZedMath.ps1 -AuthorizeService
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\Try-ZedMath.ps1 -AuthorizeService
 ```
 
-脚本核对 `SHA256SUMS.txt`，在 `H:\temp\Zed-test\profiles\try-zed-math-135` 装入两份独立插件，用同目录下的便携版启动 Zed Math，并将 `--user-data-dir` 指向试用配置。示例位于 `H:\temp\Zed-test\tests\try-zed-math-135`。重复运行会保留你改过的示例和设置。下次可省略 `-AuthorizeService`。想从头试时，另加 `-ProfileName try-second`。请先确认信任这个示例项目。试用不注册文件关联。
+脚本核对 `SHA256SUMS.txt`，在 `H:\temp\Zed-test\profiles\try-zed-math-135` 装入两份独立插件，用同目录下的便携版启动 Zed Math，并将 `--user-data-dir` 指向试用配置。示例位于 `H:\temp\Zed-test\tests\try-zed-math-135`。重复运行会保留你改过的示例和设置。下次可省略 `-AuthorizeService`。想从头试时，另加 `-ProfileName try-second`。试用不注册文件关联。
 
 **首次连接需要等待。** 打开 `start_values.m` 后，编辑器保留焦点，下方出现 MATLAB 终端。第一次连接可能要一分多钟。见到 `>>` 再输入命令。还没运行用户代码时，工作区不会自动弹出。
 
@@ -72,15 +74,15 @@ pwsh -NoProfile -File .\Try-ZedMath.ps1 -AuthorizeService
 3. 启动 **Zed Math**，在你信任的项目中打开 MATLAB 文件。使用命令面板，或把上面的键位对象追加到个人 `keymap.json` 数组。安装脚本不会替你覆盖设置或键位。
 
 ```powershell
-pwsh -NoProfile -File .\Install-matlab-math.ps1 -Personal -AuthorizeService
-pwsh -NoProfile -File .\Install-canvas-demo.ps1 -Personal
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\Install-matlab-math.ps1 -Personal -AuthorizeService
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\Install-canvas-demo.ps1 -Personal
 ```
 
 个人插件位于 `%LOCALAPPDATA%\Zed Math\extensions\installed`，服务授权位于 `%APPDATA%\Zed Math\plugin-permissions`。试用配置用 `-ProfileName try-zed-math-135` 替代 `-Personal`。更新需要再次确认本地服务权限。请先关闭对应 Zed Math 进程。以下两行按需单独执行。
 
 ```powershell
-pwsh -NoProfile -File .\Install-matlab-math.ps1 -Personal -AuthorizeService -Update
-pwsh -NoProfile -File .\Install-matlab-math.ps1 -Personal -Remove
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\Install-matlab-math.ps1 -Personal -AuthorizeService -Update
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\Install-matlab-math.ps1 -Personal -Remove
 ```
 
 脚本会保留旧包和旧授权，并输出备份路径。恢复插件时，优先用旧版完整 ZIP 和匹配的安装脚本重新安装。卸载画布则用 `Install-canvas-demo.ps1 -Personal -Remove`。
@@ -166,7 +168,7 @@ send('ready');
 
 ## 在本机复查和重建
 
-所有开发命令都在新的 PowerShell 7 进程中执行，先加载本机隔离环境。此脚本位于开发目录，配置只影响当前进程与子进程。对旧仓库只读。用已核对的锁文件、Windows x64 Rust 工具链、MSVC、Windows SDK、Inno Setup 和离线依赖。
+在新的 PowerShell 7 进程中执行开发命令。可在 Windows PowerShell 中运行 `& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile`。再加载开发目录里的 env.ps1。配置只影响当前进程与子进程。对旧仓库只读。用已核对的锁文件、Windows x64 Rust 工具链、MSVC、Windows SDK、Inno Setup 和离线依赖。
 
 ```powershell
 . H:\temp\Zed-test\tools\env.ps1
@@ -197,7 +199,7 @@ Set-Location H:\temp\Zed-test\build-source
 $env:CARGO_TARGET_DIR = 'H:\temp\Zed-test\target\bundle'
 $env:CARGO_BUILD_JOBS = '5'
 $env:CARGO_NET_OFFLINE = 'true'
-pwsh -NoProfile -File .\script\bundle-windows.ps1 -Architecture x86_64
+& 'H:\temp\Zed-test\tools\pwsh\pwsh.exe' -NoProfile -File .\script\bundle-windows.ps1 -Architecture x86_64
 if ($LASTEXITCODE -eq 0) {
     .\script\zed-math\package.ps1 -OutputFolder Zed-Math-1_35_0
 }

@@ -4,6 +4,7 @@ param(
     [ValidatePattern('^try-[a-z0-9-]{1,55}$')]
     [string]$ProfileName = 'try-zed-math-135',
     [switch]$AuthorizeService,
+    [switch]$PromptForService,
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -60,7 +61,19 @@ $service = $manifest.plugins | Where-Object id -eq 'matlab-math'
 $grant = "$profile\config\plugin-permissions\matlab-math.sha256"
 Assert-TrialPath $grant
 if (!(Test-Path -LiteralPath $grant) -and !$AuthorizeService) {
-    throw '首次试用请核对插件后加 -AuthorizeService，允许插件在受信任项目中启动 Node、MATLAB 和终端。'
+    if (!$PromptForService) {
+        throw '首次试用请核对插件后加 -AuthorizeService，允许插件在受信任项目中启动 Node、MATLAB 和终端。'
+    }
+    Write-Host 'Zed Math 试用版使用独立配置，不会更新正式安装。'
+    Write-Host "插件 $($service.id) $($service.version) 将以你的账户运行本机 Node.js 和 MATLAB R2025b。"
+    Write-Host '在你信任的项目里，允许它打开终端、保存并读取当前 MATLAB 文件、运行你提交的代码。'
+    Write-Host "本次授权仅写入 $profile"
+    Write-Host '确认试用请输入 Y 并回车，直接回车取消。'
+    if ((Read-Host) -ine 'Y') {
+        Write-Output '已取消试用。'
+        return
+    }
+    $AuthorizeService = $true
 }
 foreach ($directory in @($profile,$project,$homePath,$logs,$tempPath,$cache,
     "$profile\config","$homePath\AppData\Local","$homePath\AppData\Roaming","$profile\matlab","$profile\plugin-webview2")) {
