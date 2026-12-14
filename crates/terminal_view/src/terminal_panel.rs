@@ -884,6 +884,27 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<WeakEntity<Terminal>>> {
+        self.add_terminal_process(task, reveal_strategy, false, window, cx)
+    }
+
+    pub fn add_terminal_client(
+        &mut self,
+        task: SpawnInTerminal,
+        reveal_strategy: RevealStrategy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<WeakEntity<Terminal>>> {
+        self.add_terminal_process(task, reveal_strategy, true, window, cx)
+    }
+
+    fn add_terminal_process(
+        &mut self,
+        task: SpawnInTerminal,
+        reveal_strategy: RevealStrategy,
+        local_client: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<WeakEntity<Terminal>>> {
         let workspace = self.workspace.clone();
         self.spawn_pending_terminal(window, cx, async move |terminal_panel, cx| {
             if workspace.update(cx, |workspace, cx| !is_enabled_in_workspace(workspace, cx))? {
@@ -891,7 +912,13 @@ impl TerminalPanel {
             }
             let project = workspace.read_with(cx, |workspace, _| workspace.project().clone())?;
             let terminal = project
-                .update(cx, |project, cx| project.create_terminal_task(task, cx))
+                .update(cx, |project, cx| {
+                    if local_client {
+                        project.create_local_terminal_client(task, cx)
+                    } else {
+                        project.create_terminal_task(task, cx)
+                    }
+                })
                 .await?;
             let pane = terminal_panel
                 .read_with(cx, |terminal_panel, _| terminal_panel.active_pane.clone())?;

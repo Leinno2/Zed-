@@ -1128,6 +1128,9 @@ impl ExtensionStore {
             let mut extension_manifest =
                 ExtensionManifest::load(fs.clone(), &extension_source_path).await?;
             let extension_id = extension_manifest.id.clone();
+            if let Some(plugin) = &extension_manifest.zed_math {
+                plugin.validate(&extension_manifest)?;
+            }
 
             if let Some(uninstall_task) = this
                 .update(cx, |this, cx| {
@@ -1323,6 +1326,25 @@ impl ExtensionStore {
             self.reload_complete_senders.clear();
             trigger_suppressed_extension_removal(self, cx);
             return Task::ready(());
+        }
+
+        for id in extensions_to_unload.iter().chain(
+            extensions_to_load
+                .iter()
+                .filter(|id| !extensions_to_unload.contains(id)),
+        ) {
+            let current = new_index.extensions.get(id);
+            let previous = old_index.extensions.get(id);
+            if current.is_some_and(|entry| entry.manifest.zed_math.is_some())
+                || previous.is_some_and(|entry| entry.manifest.zed_math.is_some())
+            {
+                self.proxy.update_plugin(
+                    id.clone(),
+                    self.installed_dir.join(id.as_ref()),
+                    current.map(|entry| entry.manifest.clone()),
+                    cx,
+                );
+            }
         }
 
         let reload_count = extensions_to_unload
@@ -1808,6 +1830,13 @@ impl ExtensionStore {
     ) -> Result<()> {
         let mut extension_manifest = ExtensionManifest::load(fs.clone(), &extension_dir).await?;
         let extension_id = extension_manifest.id.clone();
+        if let Some(plugin) = &extension_manifest.zed_math {
+            plugin.validate(&extension_manifest)?;
+            anyhow::ensure!(
+                extension_dir.file_name() == Some(std::ffi::OsStr::new(extension_id.as_ref())),
+                "插件目录与标识不匹配"
+            );
+        }
 
         // TODO: distinguish dev extensions more explicitly, by the absence
         // of a checksum file that we'll create when downloading normal extensions.

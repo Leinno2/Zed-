@@ -50,6 +50,7 @@ managed_resources.workspace = true
 menu.workspace = true
 markdown.workspace = true
 parking_lot.workspace = true
+paths.workspace = true
 postage.workspace = true
 project.workspace = true
 release_channel.workspace = true
@@ -85,7 +86,6 @@ remote = { workspace = true, features = ["test-support"] }
 session = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 http_client = { workspace = true, features = ["test-support"] }
-paths.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
 proptest-derive.workspace = true

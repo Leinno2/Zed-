@@ -36,6 +36,17 @@ pub use proto::PanelId;
 pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn persistent_name() -> &'static str;
     fn panel_key() -> &'static str;
+    fn instance_key(&self) -> Option<SharedString> {
+        None
+    }
+    fn custom_button(
+        &self,
+        _active: bool,
+        _window: &Window,
+        _cx: &App,
+    ) -> Option<gpui::AnyElement> {
+        None
+    }
     /// The `Focusable::focus_handle` root identifies the panel's subtree for containment checks
     /// and must be tracked by the panel's root element. This method returns the handle that should
     /// receive focus when the panel is activated, such as a filter, commit, or message editor; it
@@ -104,6 +115,8 @@ pub trait PanelHandle: Send + Sync {
     fn panel_id(&self) -> EntityId;
     fn persistent_name(&self) -> &'static str;
     fn panel_key(&self) -> &'static str;
+    fn instance_key(&self, cx: &App) -> Option<SharedString>;
+    fn custom_button(&self, active: bool, window: &Window, cx: &App) -> Option<gpui::AnyElement>;
     fn position(&self, window: &Window, cx: &App) -> DockPosition;
     fn position_is_valid(&self, position: DockPosition, cx: &App) -> bool;
     fn set_position(&self, position: DockPosition, window: &mut Window, cx: &mut App);
@@ -161,6 +174,14 @@ where
 
     fn panel_key(&self) -> &'static str {
         T::panel_key()
+    }
+
+    fn instance_key(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).instance_key()
+    }
+
+    fn custom_button(&self, active: bool, window: &Window, cx: &App) -> Option<gpui::AnyElement> {
+        self.read(cx).custom_button(active, window, cx)
     }
 
     fn position(&self, window: &Window, cx: &App) -> DockPosition {
@@ -401,7 +422,7 @@ fn resize_panel_entry(
     flex: Option<f32>,
     window: &mut Window,
     cx: &mut App,
-) -> (&'static str, PanelSizeState) {
+) -> (SharedString, PanelSizeState) {
     let size = size.map(|size| size.max(RESIZE_HANDLE_SIZE).round());
     let uses_flexible_width = panel_uses_flexible_width(position, entry.panel.as_ref(), window, cx);
     if uses_flexible_width {
@@ -410,7 +431,13 @@ fn resize_panel_entry(
         entry.size_state.size = size;
     }
     entry.panel.size_state_changed(window, cx);
-    (entry.panel.panel_key(), entry.size_state)
+    (
+        entry
+            .panel
+            .instance_key(cx)
+            .unwrap_or_else(|| entry.panel.panel_key().into()),
+        entry.size_state,
+    )
 }
 
 impl Dock {
@@ -520,10 +547,15 @@ impl Dock {
             .position(|entry| entry.panel.to_any().downcast::<T>().is_ok())
     }
 
-    pub fn panel_index_for_persistent_name(&self, ui_name: &str, _cx: &App) -> Option<usize> {
-        self.panel_entries
-            .iter()
-            .position(|entry| entry.panel.persistent_name() == ui_name)
+    pub fn panel_index_for_persistent_name(&self, ui_name: &str, cx: &App) -> Option<usize> {
+        self.panel_entries.iter().position(|entry| {
+            entry
+                .panel
+                .instance_key(cx)
+                .as_deref()
+                .unwrap_or_else(|| entry.panel.persistent_name())
+                == ui_name
+        })
     }
 
     pub fn panel_index_for_proto_id(&self, panel_id: PanelId) -> Option<usize> {
@@ -771,11 +803,18 @@ impl Dock {
             ),
         ];
 
-        let index = match self
-            .panel_entries
-            .binary_search_by_key(&panel.read(cx).activation_priority(), |entry| {
-                entry.panel.activation_priority(cx)
-            }) {
+        let index = match self.panel_entries.binary_search_by_key(
+            &(
+                panel.read(cx).activation_priority(),
+                panel.read(cx).instance_key(),
+            ),
+            |entry| {
+                (
+                    entry.panel.activation_priority(cx),
+                    entry.panel.instance_key(cx),
+                )
+            },
+        ) {
             Ok(ix) => {
                 if cfg!(debug_assertions) {
                     panic!(
@@ -1066,7 +1105,10 @@ impl Dock {
         } else {
             entry.size_state.flex = current_flex;
         }
-        let panel_key = entry.panel.panel_key();
+        let panel_key = entry
+            .panel
+            .instance_key(cx)
+            .unwrap_or_else(|| entry.panel.panel_key().into());
         let size_state = entry.size_state;
         let workspace = self.workspace.clone();
         entry
@@ -1076,7 +1118,7 @@ impl Dock {
         cx.defer(move |cx| {
             if let Some(workspace) = workspace.upgrade() {
                 workspace.update(cx, |workspace, cx| {
-                    workspace.persist_panel_size_state(panel_key, size_state, cx);
+                    workspace.persist_panel_size_state(&panel_key, size_state, cx);
                 });
             }
         });
@@ -1099,7 +1141,7 @@ impl Dock {
             cx.defer(move |cx| {
                 if let Some(workspace) = workspace.upgrade() {
                     workspace.update(cx, |workspace, cx| {
-                        workspace.persist_panel_size_state(panel_key, size_state, cx);
+                        workspace.persist_panel_size_state(&panel_key, size_state, cx);
                     });
                 }
             });
@@ -1149,9 +1191,11 @@ impl Dock {
     }
 
     fn should_resize_all_panels(&self, cx: &App) -> bool {
-        WorkspaceSettings::get_global(cx)
-            .resize_all_panels_in_dock
-            .contains(&self.position)
+        self.active_panel_entry()
+            .is_some_and(|entry| entry.panel.instance_key(cx).is_none())
+            && WorkspaceSettings::get_global(cx)
+                .resize_all_panels_in_dock
+                .contains(&self.position)
     }
 
     fn resize_all_panels(
@@ -1173,8 +1217,9 @@ impl Dock {
         };
         let mut size_states_to_persist = Vec::new();
         for entry in &mut self.panel_entries {
-            if panel_uses_flexible_width(self.position, entry.panel.as_ref(), window, cx)
-                == active_panel_uses_flexible_width
+            if entry.panel.instance_key(cx).is_none()
+                && panel_uses_flexible_width(self.position, entry.panel.as_ref(), window, cx)
+                    == active_panel_uses_flexible_width
             {
                 size_states_to_persist.push(resize_panel_entry(
                     self.position,
@@ -1192,7 +1237,7 @@ impl Dock {
             if let Some(workspace) = workspace.upgrade() {
                 workspace.update(cx, |workspace, cx| {
                     for (panel_key, size_state) in size_states_to_persist {
-                        workspace.persist_panel_size_state(panel_key, size_state, cx);
+                        workspace.persist_panel_size_state(&panel_key, size_state, cx);
                     }
                 });
             }
@@ -1242,17 +1287,14 @@ impl Dock {
 
     pub(crate) fn load_persisted_size_state(
         workspace: &Workspace,
-        panel_key: &'static str,
+        panel_key: &str,
         cx: &App,
     ) -> Option<PanelSizeState> {
-        let workspace_id = workspace
-            .database_id()
-            .map(|id| i64::from(id).to_string())
-            .or(workspace.session_id())?;
+        let key = workspace.panel_size_storage_key(panel_key, cx)?;
         let kvp = KeyValueStore::global(cx);
         let scope = kvp.scoped(PANEL_SIZE_STATE_KEY);
         scope
-            .read(&format!("{workspace_id}:{panel_key}"))
+            .read(&key)
             .log_err()
             .flatten()
             .and_then(|json| serde_json::from_str::<PanelSizeState>(&json).log_err())
@@ -1398,6 +1440,10 @@ impl Render for PanelButtons {
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
+                let is_active_button = Some(i) == active_index && is_open;
+                if let Some(button) = entry.panel.custom_button(is_active_button, window, cx) {
+                    return Some(button);
+                }
                 let icon = entry.panel.icon(window, cx)?;
                 let icon_tooltip = entry
                     .panel
@@ -1413,7 +1459,6 @@ impl Render for PanelButtons {
                 let dock_for_menu = dock_entity.clone();
                 let workspace_for_menu = workspace.clone();
 
-                let is_active_button = Some(i) == active_index && is_open;
                 let (action, tooltip) = if is_active_button {
                     let action = dock.toggle_action();
 
@@ -1550,7 +1595,8 @@ impl Render for PanelButtons {
                                     .and_then(|label| label.parse::<usize>().ok()),
                                 |this, count| this.child(CountBadge::new(count)),
                             )
-                        }),
+                        })
+                        .into_any_element(),
                 )
             })
             .collect();

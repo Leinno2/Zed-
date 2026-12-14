@@ -1,0 +1,44 @@
+id = "canvas-demo"
+name = "Canvas Demo"
+version = "0.1.0"
+schema_version = 1
+authors = ["Leinno2"]
+description = "用工具栏和可拖拽的画布验证插件视图。"
+
+[zed_math]
+api_version = 1
+capabilities = ["views"]
+
+[[zed_math.views]]
+id = "tools"
+title = "画布工具"
+icon = "assets/tools.svg"
+entry = "ui/tools.html"
+renderer = "webview2"
+placements = ["sidebar"]
+dock_sides = ["left", "right"]
+default_placement = "sidebar"
+default_dock = "left"
+
+[[zed_math.views]]
+id = "canvas"
+title = "交互画布"
+icon = "assets/canvas.svg"
+entry = "ui/canvas.html"
+renderer = "webview2"
+placements = ["sidebar", "tab", "window"]
+dock_sides = ["left", "right"]
+default_placement = "tab"
+default_dock = "right"
+
+[[zed_math.commands]]
+id = "open-tools"
+label = "画布 · 打开工具栏"
+target = "view"
+view = "tools"
+
+[[zed_math.commands]]
+id = "open-canvas"
+label = "画布 · 打开交互画布"
+target = "view"
+view = "canvas"

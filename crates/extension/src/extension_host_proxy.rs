@@ -8,7 +8,7 @@ use language::{BinaryStatus, ExtensionLanguagesUpdateOutcome, LanguageName, Lang
 use lsp::LanguageServerName;
 use parking_lot::RwLock;
 
-use crate::Extension;
+use crate::{Extension, ExtensionManifest};
 
 #[derive(Default)]
 struct GlobalExtensionHostProxy(Arc<ExtensionHostProxy>);
@@ -21,6 +21,7 @@ impl Global for GlobalExtensionHostProxy {}
 /// methods can be called directly on it.
 #[derive(Default)]
 pub struct ExtensionHostProxy {
+    plugin_proxy: RwLock<Option<Arc<dyn PluginProxy>>>,
     theme_proxy: RwLock<Option<Arc<dyn ExtensionThemeProxy>>>,
     grammar_proxy: RwLock<Option<Arc<dyn ExtensionGrammarProxy>>>,
     language_proxy: RwLock<Option<Arc<dyn ExtensionLanguageProxy>>>,
@@ -45,6 +46,7 @@ impl ExtensionHostProxy {
 
     pub fn new() -> Self {
         Self {
+            plugin_proxy: RwLock::default(),
             theme_proxy: RwLock::default(),
             grammar_proxy: RwLock::default(),
             language_proxy: RwLock::default(),
@@ -52,6 +54,22 @@ impl ExtensionHostProxy {
             snippet_proxy: RwLock::default(),
             context_server_proxy: RwLock::default(),
             debug_adapter_provider_proxy: RwLock::default(),
+        }
+    }
+
+    pub fn register_plugin_proxy(&self, proxy: impl PluginProxy) {
+        self.plugin_proxy.write().replace(Arc::new(proxy));
+    }
+
+    pub fn update_plugin(
+        &self,
+        id: Arc<str>,
+        directory: PathBuf,
+        manifest: Option<Arc<ExtensionManifest>>,
+        cx: &mut App,
+    ) {
+        if let Some(proxy) = self.plugin_proxy.read().clone() {
+            proxy.update(id, directory, manifest, cx);
         }
     }
 
@@ -84,6 +102,16 @@ impl ExtensionHostProxy {
             .write()
             .replace(Arc::new(proxy));
     }
+}
+
+pub trait PluginProxy: Send + Sync + 'static {
+    fn update(
+        &self,
+        id: Arc<str>,
+        directory: PathBuf,
+        manifest: Option<Arc<ExtensionManifest>>,
+        cx: &mut App,
+    );
 }
 
 pub trait ExtensionThemeProxy: Send + Sync + 'static {

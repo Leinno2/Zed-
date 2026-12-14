@@ -569,6 +569,7 @@ fn main() {
 
         extension::init(cx);
         let extension_host_proxy = ExtensionHostProxy::global(cx);
+        plugin_host::init(&extension_host_proxy, cx);
 
         let client = Client::production(cx);
         cx.set_http_client(client.http_client());

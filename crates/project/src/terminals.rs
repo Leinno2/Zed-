@@ -256,30 +256,79 @@ impl Project {
                     ))
                 })??
                 .await?;
-            project.update(cx, move |this, cx| {
-                let terminal_handle = cx.new(|cx| builder.subscribe(cx));
+            project.update(cx, move |this, cx| this.register_terminal(builder, cx))
+        })
+    }
 
-                this.terminals
-                    .local_handles
-                    .push(terminal_handle.downgrade());
-
-                let id = terminal_handle.entity_id();
-                cx.observe_release(&terminal_handle, move |project, _terminal, cx| {
-                    let handles = &mut project.terminals.local_handles;
-
-                    if let Some(index) = handles
-                        .iter()
-                        .position(|terminal| terminal.entity_id() == id)
-                    {
-                        handles.remove(index);
-                        cx.notify();
-                    }
-                })
-                .detach();
-
-                terminal_handle
+    pub fn create_local_terminal_client(
+        &mut self,
+        mut task: SpawnInTerminal,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Entity<Terminal>>> {
+        let Some(program) = task.command.take() else {
+            return Task::ready(Err(anyhow::anyhow!("缺少本机终端客户端")));
+        };
+        if !self.is_local() {
+            return Task::ready(Err(anyhow::anyhow!("只能在本地项目中启动终端客户端")));
+        }
+        let settings = TerminalSettings::get_global(cx).clone();
+        // Keep the connection secret out of task history, reruns and project shell initialization.
+        let shell = Shell::WithArguments {
+            program,
+            args: std::mem::take(&mut task.args),
+            title_override: Some(task.label.clone()),
+        };
+        let environment = std::mem::take(&mut task.env);
+        let builder = TerminalBuilder::new(
+            task.cwd.take(),
+            TerminalMode::task(task),
+            shell,
+            environment,
+            settings.cursor_shape,
+            settings.alternate_scroll,
+            settings.max_scroll_history_lines,
+            settings.path_hyperlink_regexes,
+            Duration::from_millis(settings.path_hyperlink_timeout_ms),
+            false,
+            cx.entity_id().as_u64(),
+            cx,
+            Vec::new(),
+            self.path_style(cx),
+        );
+        cx.spawn(async move |project, cx| {
+            let builder = builder.await?;
+            project.update(cx, move |project, cx| {
+                project.register_terminal(builder, cx)
             })
         })
+    }
+
+    fn register_terminal(
+        &mut self,
+        builder: TerminalBuilder,
+        cx: &mut Context<Self>,
+    ) -> Entity<Terminal> {
+        let terminal_handle = cx.new(|cx| builder.subscribe(cx));
+
+        self.terminals
+            .local_handles
+            .push(terminal_handle.downgrade());
+
+        let id = terminal_handle.entity_id();
+        cx.observe_release(&terminal_handle, move |project, _terminal, cx| {
+            let handles = &mut project.terminals.local_handles;
+
+            if let Some(index) = handles
+                .iter()
+                .position(|terminal| terminal.entity_id() == id)
+            {
+                handles.remove(index);
+                cx.notify();
+            }
+        })
+        .detach();
+
+        terminal_handle
     }
 
     pub fn create_terminal_shell(

@@ -1,0 +1,36 @@
+[package]
+name = "plugin_ui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/plugin_ui.rs"
+doctest = false
+
+[features]
+probe = []
+
+[[example]]
+name = "surface_probe"
+required-features = ["probe"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+gpui.workspace = true
+log.workspace = true
+raw-window-handle = "0.6"
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+util.workspace = true
+webview2-com = "=0.39.1"
+windows = { workspace = true, features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[dev-dependencies]
+gpui_platform.workspace = true

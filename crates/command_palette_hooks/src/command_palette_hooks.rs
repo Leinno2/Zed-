@@ -14,6 +14,13 @@ pub fn init(cx: &mut App) {
     cx.set_global(GlobalCommandPaletteFilter::default());
 }
 
+/// Resolves commands with arguments that cannot be enumerated by action type alone.
+pub struct WorkspaceCommands(
+    pub fn(&WeakEntity<Workspace>, &App) -> Vec<(gpui::SharedString, Box<dyn Action>)>,
+);
+
+impl Global for WorkspaceCommands {}
+
 /// A filter for the command palette.
 #[derive(Default)]
 pub struct CommandPaletteFilter {

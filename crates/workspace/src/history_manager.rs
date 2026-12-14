@@ -99,6 +99,10 @@ impl HistoryManager {
     }
 
     fn update_jump_list(&mut self, cx: &mut Context<'_, HistoryManager>) {
+        // Windows stores the jump list under the app ID shared with the normal profile.
+        if paths::uses_custom_data_dir() {
+            return;
+        }
         let menus = vec![MenuItem::action("New Window", NewWindow)];
         let entries = self
             .history

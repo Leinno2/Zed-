@@ -133,6 +133,7 @@ pub fn git_hosting_provider_icon(provider_name: &str) -> IconName {
 /// The source of an icon.
 #[derive(Clone)]
 enum IconSource {
+    SvgData(SharedString),
     /// An SVG embedded in the Zed binary.
     Embedded(SharedString),
     /// An image file located at the specified path.
@@ -179,6 +180,17 @@ impl Icon {
         };
         Self {
             source,
+            color: Color::default(),
+            group_hover_color: None,
+            size: IconSize::default().rems(),
+            transformation: Transformation::default(),
+            rotation_period: None,
+        }
+    }
+
+    pub fn from_svg_data(data: SharedString) -> Self {
+        Self {
+            source: IconSource::SvgData(data),
             color: Color::default(),
             group_hover_color: None,
             size: IconSize::default().rems(),
@@ -250,6 +262,7 @@ impl RenderOnce for Icon {
         let color = self.color.color(cx);
         let svg = match self.source {
             IconSource::Embedded(path) => svg().path(path),
+            IconSource::SvgData(data) => svg().data(data.as_bytes()),
             IconSource::ExternalSvg(path) => svg().external_path(path),
             IconSource::External(path) => {
                 return img(path)

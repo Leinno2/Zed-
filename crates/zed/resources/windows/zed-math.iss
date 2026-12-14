@@ -56,7 +56,6 @@ Source: "{#Binaries}\cli.exe"; DestDir: "{app}\bin"; DestName: "zed.exe"; Flags:
 Source: "zed.sh"; DestDir: "{app}\bin"; DestName: "zed"; Flags: ignoreversion
 Source: "{#Binaries}\conpty.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Binaries}\x64\OpenConsole.exe"; DestDir: "{app}\x64"; Flags: ignoreversion
-Source: "{#Binaries}\arm64\OpenConsole.exe"; DestDir: "{app}\arm64"; Flags: ignoreversion
 Source: "..\..\..\..\LICENSE-GPL"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\markdown\fonts\OFL.txt"; DestDir: "{app}"; Flags: ignoreversion

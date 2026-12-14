@@ -20,6 +20,25 @@ pub async fn copy_extension_resources(
 ) -> Result<()> {
     create_dir(fs.as_ref(), output_dir).await?;
 
+    if let Some(plugin) = &manifest.zed_math {
+        plugin.validate(manifest)?;
+        for directory in plugin.resource_directories() {
+            let output = output_dir.join(directory);
+            create_dir(fs.as_ref(), &output).await?;
+            copy_recursive(
+                fs.as_ref(),
+                &extension_path.join(directory),
+                &output,
+                CopyOptions {
+                    overwrite: true,
+                    ignore_if_exists: false,
+                },
+            )
+            .await
+            .with_context(|| format!("copying plugin resources {directory}"))?;
+        }
+    }
+
     let manifest_toml = toml::to_string(manifest).context("serializing extension manifest")?;
     let manifest_path = output_dir.join("extension.toml");
     fs.write(&manifest_path, manifest_toml.as_bytes())

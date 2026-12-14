@@ -148,6 +148,10 @@ pub fn try_set_custom_data_dir(dir: &str) -> std::io::Result<&'static PathBuf> {
     Ok(CUSTOM_DATA_DIR.get_or_init(|| SanitizedPath::new(&canonicalized).to_path_buf()))
 }
 
+pub fn uses_custom_data_dir() -> bool {
+    CUSTOM_DATA_DIR.get().is_some()
+}
+
 /// Returns the path to the configuration directory used by Zed.
 pub fn config_dir() -> &'static PathBuf {
     CONFIG_DIR.get_or_init(|| {

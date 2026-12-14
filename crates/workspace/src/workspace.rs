@@ -2619,25 +2619,37 @@ impl Workspace {
     pub fn capture_dock_state(&self, _window: &Window, cx: &App) -> DockStructure {
         let left_dock = self.left_dock.read(cx);
         let left_visible = left_dock.is_open();
-        let left_active_panel = left_dock
-            .active_panel()
-            .map(|panel| panel.persistent_name().to_string());
+        let left_active_panel = left_dock.active_panel().map(|panel| {
+            panel
+                .instance_key(cx)
+                .as_deref()
+                .unwrap_or_else(|| panel.persistent_name())
+                .to_string()
+        });
         // `zoomed_position` is kept in sync with individual panel zoom state
         // by the dock code in `Dock::new` and `Dock::add_panel`.
         let left_dock_zoom = self.zoomed_position == Some(DockPosition::Left);
 
         let right_dock = self.right_dock.read(cx);
         let right_visible = right_dock.is_open();
-        let right_active_panel = right_dock
-            .active_panel()
-            .map(|panel| panel.persistent_name().to_string());
+        let right_active_panel = right_dock.active_panel().map(|panel| {
+            panel
+                .instance_key(cx)
+                .as_deref()
+                .unwrap_or_else(|| panel.persistent_name())
+                .to_string()
+        });
         let right_dock_zoom = self.zoomed_position == Some(DockPosition::Right);
 
         let bottom_dock = self.bottom_dock.read(cx);
         let bottom_visible = bottom_dock.is_open();
-        let bottom_active_panel = bottom_dock
-            .active_panel()
-            .map(|panel| panel.persistent_name().to_string());
+        let bottom_active_panel = bottom_dock.active_panel().map(|panel| {
+            panel
+                .instance_key(cx)
+                .as_deref()
+                .unwrap_or_else(|| panel.persistent_name())
+                .to_string()
+        });
         let bottom_dock_zoom = self.zoomed_position == Some(DockPosition::Bottom);
 
         DockStructure {
@@ -2767,9 +2779,25 @@ impl Workspace {
         })
     }
 
+    pub(crate) fn panel_size_storage_key(&self, panel_key: &str, cx: &App) -> Option<String> {
+        // A reopened project may get a new database ID even when its local roots are unchanged.
+        if panel_key.starts_with("plugin/") {
+            let mut roots = self.root_paths(cx);
+            if !roots.is_empty() {
+                roots.sort();
+                return serde_json::to_string(&(roots, panel_key)).log_err();
+            }
+        }
+        let id = self
+            .database_id()
+            .map(|id| i64::from(id).to_string())
+            .or(self.session_id())?;
+        Some(format!("{id}:{panel_key}"))
+    }
+
     pub fn persisted_panel_size_state(
         &self,
-        panel_key: &'static str,
+        panel_key: &str,
         cx: &App,
     ) -> Option<dock::PanelSizeState> {
         dock::Dock::load_persisted_size_state(self, panel_key, cx)
@@ -2781,24 +2809,13 @@ impl Workspace {
         size_state: dock::PanelSizeState,
         cx: &mut App,
     ) {
-        let Some(workspace_id) = self
-            .database_id()
-            .map(|id| i64::from(id).to_string())
-            .or(self.session_id())
-        else {
+        let Some(key) = self.panel_size_storage_key(panel_key, cx) else {
             return;
         };
-
         let kvp = db::kvp::KeyValueStore::global(cx);
-        let panel_key = panel_key.to_string();
         cx.background_spawn(async move {
             let scope = kvp.scoped(dock::PANEL_SIZE_STATE_KEY);
-            scope
-                .write(
-                    format!("{workspace_id}:{panel_key}"),
-                    serde_json::to_string(&size_state)?,
-                )
-                .await
+            scope.write(key, serde_json::to_string(&size_state)?).await
         })
         .detach_and_log_err(cx);
     }
@@ -2965,18 +2982,20 @@ impl Workspace {
         let dock_position = panel.position(window, cx);
         let dock = self.dock_at_position(dock_position);
         let any_panel = panel.to_any();
-        let persisted_size_state =
-            self.persisted_panel_size_state(T::panel_key(), cx)
-                .or_else(|| {
-                    load_legacy_panel_size(T::panel_key(), dock_position, self, cx).map(|size| {
-                        let state = dock::PanelSizeState {
-                            size: Some(size),
-                            flex: None,
-                        };
-                        self.persist_panel_size_state(T::panel_key(), state, cx);
-                        state
-                    })
-                });
+        let panel_key = panel
+            .read(cx)
+            .instance_key()
+            .unwrap_or_else(|| T::panel_key().into());
+        let persisted_size_state = self.persisted_panel_size_state(&panel_key, cx).or_else(|| {
+            load_legacy_panel_size(&panel_key, dock_position, self, cx).map(|size| {
+                let state = dock::PanelSizeState {
+                    size: Some(size),
+                    flex: None,
+                };
+                self.persist_panel_size_state(&panel_key, state, cx);
+                state
+            })
+        });
 
         dock.update(cx, |dock, cx| {
             let index = dock.add_panel(panel.clone(), self.weak_self.clone(), window, cx);
@@ -7020,7 +7039,7 @@ impl Workspace {
     /// workspace's id into the shared `active_workspace_id` cell, which we
     /// simply compare against our own id. A workspace with no shared cell (e.g.
     /// a plain test window) owns its window unconditionally.
-    fn owns_window_chrome(&self) -> bool {
+    pub fn owns_window_chrome(&self) -> bool {
         match &self.active_workspace_id {
             Some(active_workspace_id) => active_workspace_id.get() == self.weak_self.entity_id(),
             None => true,
